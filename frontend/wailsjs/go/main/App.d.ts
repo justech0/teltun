@@ -15,3 +15,5 @@ export function Settings():Promise<any>;
 export function Show():Promise<any>;
 export function Snapshot():Promise<any>;
 export function Toggle():Promise<any>;
+
+export function Cancel():Promise<void>;

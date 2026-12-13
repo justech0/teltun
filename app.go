@@ -212,6 +212,10 @@ func (a *App) Connect() {
 	go func() {
 		var err error
 		if s.Mode == "wifi" {
+			// The PC hotspot shares the Wi-Fi card: it must be off to join the phone.
+			if i, _ := hotspot.Status(); i.State == "On" {
+				a.HotspotStop()
+			}
 			err = a.eng.ConnectWifi(s.WifiAddr, s.WifiCode, s.BlockQUIC)
 			if addr := a.eng.Status().Addr; err == nil && addr != "" && addr != s.WifiAddr {
 				a.mu.Lock()
@@ -238,10 +242,21 @@ func (a *App) Disconnect() {
 	go a.eng.Disconnect()
 }
 
+// Cancel stops a connect that is still running.
+func (a *App) Cancel() {
+	a.mu.Lock()
+	a.manual = true
+	a.mu.Unlock()
+	go a.eng.Cancel()
+}
+
 func (a *App) Toggle() {
-	if a.eng.Status().State == engine.Connected {
+	switch a.eng.Status().State {
+	case engine.Connected:
 		a.Disconnect()
-	} else if a.eng.Status().State == engine.Idle {
+	case engine.Connecting:
+		a.Cancel()
+	case engine.Idle:
 		a.Connect()
 	}
 }

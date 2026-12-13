@@ -28,13 +28,19 @@ func validCode(code string) bool {
 // code) and waits up to wait for the phone app to answer discovery.
 // It retries the join while waiting: right after the phone opens its
 // Wi-Fi, the PC may not have seen it in a scan yet.
-func JoinAndFind(code string, wait time.Duration, logf func(string, ...any)) ([]Phone, error) {
+// A close of abort stops it at once.
+func JoinAndFind(code string, wait time.Duration, abort <-chan struct{}, logf func(string, ...any)) ([]Phone, error) {
 	if !validCode(code) {
 		return nil, ErrNoWifi
 	}
 	end := time.Now().Add(wait)
 	var lastErr error
 	for time.Now().Before(end) {
+		select {
+		case <-abort:
+			return nil, errAborted
+		default:
+		}
 		if err := joinOS(wire.WifiSSID, code); err != nil {
 			lastErr = err
 		} else {
@@ -43,17 +49,35 @@ func JoinAndFind(code string, wait time.Duration, logf func(string, ...any)) ([]
 				if ps, err := Discover(1500 * time.Millisecond); err == nil && len(ps) > 0 {
 					return ps, nil
 				}
-				time.Sleep(500 * time.Millisecond)
+				if !sleep(500*time.Millisecond, abort) {
+					return nil, errAborted
+				}
 			}
 			lastErr = errors.New("joined, but no answer from the phone app")
 		}
 		if logf != nil {
 			logf("wifi join: %v", lastErr)
 		}
-		time.Sleep(2 * time.Second)
+		if !sleep(2*time.Second, abort) {
+			return nil, errAborted
+		}
 	}
 	if lastErr == nil {
 		lastErr = ErrNoWifi
 	}
 	return nil, lastErr
+}
+
+var errAborted = errors.New("cancelled")
+
+// sleep waits d; it returns false when abort closes first.
+func sleep(d time.Duration, abort <-chan struct{}) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-abort:
+		return false
+	}
 }

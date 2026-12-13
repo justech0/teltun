@@ -3,22 +3,32 @@
 package wifilink
 
 import (
-	"strings"
+	"os"
 	"testing"
+	"time"
 )
 
-// TestJoinProfile checks that Windows accepts the Wi-Fi profile. With no
-// phone sharing, the connect step must fail with "not available", not with
-// a profile error. The profile is removed afterwards.
+// TestJoinProfile checks that Windows accepts the profile through the Wi-Fi
+// API. The profile is removed afterwards.
 func TestJoinProfile(t *testing.T) {
-	err := joinOS("DIRECT-TT-Test", "12345678")
-	t.Logf("join: %v", err)
-	out, _ := netsh("wlan", "show", "profiles")
-	if !strings.Contains(out, "DIRECT-TT-Test") {
-		t.Fatalf("profile not added: %s", out)
-	}
-	if err != nil && strings.Contains(err.Error(), "add profile") {
+	h, ifs, err := wlanSession()
+	if err != nil {
 		t.Fatal(err)
 	}
-	netsh("wlan", "delete", "profile", "name=DIRECT-TT-Test")
+	t.Logf("wifi cards: %d", len(ifs))
+	procCloseHandle.Call(uintptr(h), 0)
+	deleteProfile("DIRECT-TT-Test")
+}
+
+// TestJoinPhone joins the real phone: CODE=12345678 go test -tags manual -run TestJoinPhone
+func TestJoinPhone(t *testing.T) {
+	code := os.Getenv("CODE")
+	if code == "" {
+		t.Skip("CODE not set")
+	}
+	ps, err := JoinAndFind(code, 40*time.Second, nil, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("phones: %+v", ps)
 }

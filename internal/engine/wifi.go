@@ -34,14 +34,18 @@ func (e *Engine) connectWifi(addr, code string, blockQUIC bool) error {
 	if code == "" {
 		return fail("errNoCode", nil)
 	}
-	e.step("stepFind")
+	if err := e.step("stepFind"); err != nil {
+		return err
+	}
 	name := ""
 	if addr == "" || !reachable(addr) {
 		phones, err := FindPhones()
 		if err != nil || len(phones) == 0 {
 			// Not on the phone's Wi-Fi yet: join it, the code is its password.
-			e.step("stepJoin")
-			phones, err = wifilink.JoinAndFind(code, 40*time.Second, e.Logf)
+			if err := e.step("stepJoin"); err != nil {
+				return err
+			}
+			phones, err = wifilink.JoinAndFind(code, 40*time.Second, e.abortCh(), e.Logf)
 			if err != nil || len(phones) == 0 {
 				return fail("errNoPhoneWifi", err)
 			}
@@ -59,7 +63,9 @@ func (e *Engine) connectWifi(addr, code string, blockQUIC bool) error {
 	e.Logf("phone app: %s at %s", name, addr)
 	e.setStatus(func(s *Status) { s.Device, s.Mode, s.Addr = name, "wifi", addr })
 
-	e.step("stepLink")
+	if err := e.step("stepLink"); err != nil {
+		return err
+	}
 	sess, err := dialWifi(addr, code)
 	if err != nil {
 		if errors.Is(err, wifilink.ErrWrongCode) {
@@ -79,7 +85,9 @@ func (e *Engine) connectWifi(addr, code string, blockQUIC bool) error {
 	e.link, e.wifiAddr, e.wifiCode = l, addr, code
 	e.mu.Unlock()
 
-	e.step("stepTest")
+	if err := e.step("stepTest"); err != nil {
+		return err
+	}
 	ip, err := e.selfTest()
 	if err != nil {
 		return fail("errTest", err)
@@ -87,7 +95,9 @@ func (e *Engine) connectWifi(addr, code string, blockQUIC bool) error {
 	e.Logf("internet via phone OK")
 	e.setStatus(func(s *Status) { s.PublicIP = ip })
 
-	e.step("stepTun")
+	if err := e.step("stepTun"); err != nil {
+		return err
+	}
 	// The phone's own address must stay outside the card, or the link
 	// would be routed into the tunnel it carries.
 	tun, err := startTun(l.ln.Addr().(*net.TCPAddr).Port, blockQUIC, wifilink.PhoneIP(addr))

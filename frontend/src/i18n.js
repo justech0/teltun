@@ -33,7 +33,7 @@ export const dict = {
     gw3t: 'Type the code', gw3d: 'Here, choose Wi-Fi and type the code. TelTun joins the phone\'s Wi-Fi and connects by itself; the phone opens every connection, as over USB.',
     speedtestTitle: 'Measure your real speed',
     speedtest: 'Run speed test', speedtestDesc: 'Opens speedtest.net in your browser.',
-    btnConnect: 'Connect', btnDisconnect: 'Disconnect', btnWait: 'Please wait',
+    btnConnect: 'Connect', btnDisconnect: 'Disconnect', btnWait: 'Please wait', btnCancel: 'Cancel',
 
     stepPrepare: 'Preparing tools', stepDevice: 'Looking for the phone', stepPush: 'Sending helper to the phone',
     stepPhone: 'Starting helper on the phone', stepLink: 'Opening the USB link', stepTest: 'Testing the internet',
@@ -135,7 +135,7 @@ export const dict = {
     gw3t: 'Kodu yaz', gw3d: 'Burada Wi-Fi\'ı seç ve kodu yaz. TelTun telefonun Wi-Fi\'ına bağlanıp kendisi bağlanır; bağlantıları USB\'deki gibi telefon açar.',
     speedtestTitle: 'Gerçek hızını ölç',
     speedtest: 'Hız testi yap', speedtestDesc: 'speedtest.net tarayıcıda açılır.',
-    btnConnect: 'Bağlan', btnDisconnect: 'Kes', btnWait: 'Bekle',
+    btnConnect: 'Bağlan', btnDisconnect: 'Kes', btnWait: 'Bekle', btnCancel: 'İptal',
 
     stepPrepare: 'Araçlar hazırlanıyor', stepDevice: 'Telefon aranıyor', stepPush: 'Yardımcı telefona gönderiliyor',
     stepPhone: 'Telefonda yardımcı başlıyor', stepLink: 'USB hattı açılıyor', stepTest: 'İnternet deneniyor',

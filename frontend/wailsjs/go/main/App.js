@@ -67,3 +67,7 @@ export function Toggle() {
   return window["go"]["main"]["App"]["Toggle"]();
 }
 
+
+export function Cancel() {
+  return window["go"]["main"]["App"]["Cancel"]();
+}

@@ -113,35 +113,40 @@ class ShareService : Service(), ShareLog {
         // Drop a group left from an earlier run, then create ours.
         try {
             m.removeGroup(ch, object : WifiP2pManager.ActionListener {
-                override fun onSuccess() = createGroup(m, ch, code, true)
-                override fun onFailure(reason: Int) = createGroup(m, ch, code, true)
+                override fun onSuccess() = createGroup(m, ch, code, 0)
+                override fun onFailure(reason: Int) = createGroup(m, ch, code, 0)
             })
         } catch (e: SecurityException) {
             Share.update { it.copy(error = "direct:permission") }
         }
     }
 
-    private fun createGroup(m: WifiP2pManager, ch: WifiP2pManager.Channel, code: String, want5: Boolean) {
+    // try 0: 5 GHz channel 36, which every 5 GHz laptop card can join (high
+    // channels like 161 are missing on many). 1: any 5 GHz. 2: any band.
+    private fun createGroup(m: WifiP2pManager, ch: WifiP2pManager.Channel, code: String, attempt: Int) {
         val listener = object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
                 main.postDelayed({ readGroup(m, ch, 0) }, 700)
             }
 
             override fun onFailure(reason: Int) {
-                // 5 GHz is not possible on every phone: try again on any band.
-                if (want5 && Build.VERSION.SDK_INT >= 29) createGroup(m, ch, code, false)
+                // Not every phone can use that channel or band: step down.
+                if (attempt < 2 && Build.VERSION.SDK_INT >= 29) createGroup(m, ch, code, attempt + 1)
                 else Share.update { it.copy(error = "direct:$reason") }
             }
         }
         try {
             if (Build.VERSION.SDK_INT >= 29) {
-                val band = if (want5) WifiP2pConfig.GROUP_OWNER_BAND_5GHZ else WifiP2pConfig.GROUP_OWNER_BAND_AUTO
-                val cfg = WifiP2pConfig.Builder()
+                val b = WifiP2pConfig.Builder()
                     .setNetworkName(SSID)
                     .setPassphrase(code)
-                    .setGroupOperatingBand(band)
                     .enablePersistentMode(false)
-                    .build()
+                when (attempt) {
+                    0 -> b.setGroupOperatingFrequency(5180)
+                    1 -> b.setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ)
+                    else -> b.setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_AUTO)
+                }
+                val cfg = b.build()
                 m.createGroup(ch, cfg, listener)
             } else {
                 m.createGroup(ch, listener) // Android 9 and older: the phone picks name and password

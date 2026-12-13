@@ -101,6 +101,9 @@ type Engine struct {
 	tun      io.Closer // the TelTun virtual network card
 	stop     chan struct{}
 
+	abort    chan struct{} // closed by Cancel while a connect runs
+	aborting bool
+
 	logMu   sync.Mutex
 	logs    []string
 	logFile *os.File
@@ -151,9 +154,46 @@ func (e *Engine) setStatus(f func(*Status)) {
 	}
 }
 
-func (e *Engine) step(key string) {
+// errCancelled ends a connect the user stopped with Cancel.
+var errCancelled = errors.New("cancelled")
+
+// step shows the next connect step. It fails once Cancel was called, so
+// the connect stops at the next step instead of running to the end.
+func (e *Engine) step(key string) error {
+	if e.cancelled() {
+		return errCancelled
+	}
 	e.Logf("» %s", key)
 	e.setStatus(func(s *Status) { s.Step = key })
+	return nil
+}
+
+func (e *Engine) cancelled() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.aborting
+}
+
+// abortCh is closed when the running connect is cancelled.
+func (e *Engine) abortCh() <-chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.abort
+}
+
+// Cancel stops a connect that is still running; the PC gets its normal
+// network back as soon as the current step ends.
+func (e *Engine) Cancel() {
+	e.mu.Lock()
+	if e.status.State != Connecting || e.abort == nil || e.aborting {
+		e.mu.Unlock()
+		return
+	}
+	e.aborting = true
+	close(e.abort)
+	e.mu.Unlock()
+	e.Logf("cancel")
+	e.setStatus(func(s *Status) { s.State = Disconnecting })
 }
 
 func (e *Engine) prepare() error {
@@ -216,10 +256,21 @@ func (e *Engine) run(connect func() error) error {
 		return errors.New("busy")
 	}
 	e.status = Status{State: Connecting}
+	e.abort, e.aborting = make(chan struct{}), false
 	e.mu.Unlock()
 	e.setStatus(func(*Status) {})
 
 	err := connect()
+	e.mu.Lock()
+	cancelled := e.aborting
+	e.abort, e.aborting = nil, false
+	e.mu.Unlock()
+	if cancelled {
+		e.teardown()
+		e.Logf("connect cancelled")
+		e.setStatus(func(s *Status) { *s = Status{State: Idle} })
+		return errCancelled
+	}
 	if err != nil {
 		e.Logf("error: %v", err)
 		e.teardown()
@@ -240,12 +291,16 @@ func (e *Engine) run(connect func() error) error {
 }
 
 func (e *Engine) connect(serial string, blockQUIC bool) error {
-	e.step("stepPrepare")
+	if err := e.step("stepPrepare"); err != nil {
+		return err
+	}
 	if err := e.prepare(); err != nil {
 		return err
 	}
 
-	e.step("stepDevice")
+	if err := e.step("stepDevice"); err != nil {
+		return err
+	}
 	devs, err := e.Devices()
 	if err != nil {
 		return err
@@ -271,7 +326,9 @@ func (e *Engine) connect(serial string, blockQUIC bool) error {
 	e.setStatus(func(s *Status) { s.Device = name })
 	e.Logf("device: %s (%s)", name, dev.Serial)
 
-	e.step("stepPush")
+	if err := e.step("stepPush"); err != nil {
+		return err
+	}
 	arch, _ := e.adb(10*time.Second, "shell", "uname -m")
 	bin := "teltun-arm64"
 	switch {
@@ -290,12 +347,16 @@ func (e *Engine) connect(serial string, blockQUIC bool) error {
 		return fail("errPush", fmt.Errorf("%v: %s", err, out))
 	}
 
-	e.step("stepPhone")
+	if err := e.step("stepPhone"); err != nil {
+		return err
+	}
 	if err := e.startPhone(); err != nil {
 		return err
 	}
 
-	e.step("stepLink")
+	if err := e.step("stepLink"); err != nil {
+		return err
+	}
 	out, err := e.adb(10*time.Second, "forward", "tcp:0", fmt.Sprintf("tcp:%d", wire.PhonePort))
 	if err != nil {
 		return fail("errForward", fmt.Errorf("%v: %s", err, out))
@@ -312,7 +373,9 @@ func (e *Engine) connect(serial string, blockQUIC bool) error {
 		return err
 	}
 
-	e.step("stepTest")
+	if err := e.step("stepTest"); err != nil {
+		return err
+	}
 	ip, err := e.selfTest()
 	if err != nil {
 		return fail("errTest", err)
@@ -320,7 +383,9 @@ func (e *Engine) connect(serial string, blockQUIC bool) error {
 	e.Logf("internet via phone OK")
 	e.setStatus(func(s *Status) { s.PublicIP = ip })
 
-	e.step("stepTun")
+	if err := e.step("stepTun"); err != nil {
+		return err
+	}
 	tun, err := startTun(e.link.ln.Addr().(*net.TCPAddr).Port, blockQUIC)
 	if err != nil {
 		var se *StepError

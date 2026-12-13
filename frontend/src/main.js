@@ -62,6 +62,7 @@ document.querySelectorAll('[data-lang]').forEach(b => b.addEventListener('click'
 // ---------- connect ----------
 $('orb').onclick = () => {
   if (status.state === 'connected') Go.Disconnect();
+  else if (status.state === 'connecting') Go.Cancel(); // second tap stops a connect
   else if (status.state === 'idle') { doneSteps.clear(); Go.Connect(); }
 };
 
@@ -69,8 +70,8 @@ function renderStatus() {
   const s = status.state;
   const orb = $('orb');
   orb.dataset.state = s;
-  orb.disabled = s === 'connecting' || s === 'disconnecting';
-  $('orbLabel').textContent = s === 'connected' ? t('btnDisconnect') : s === 'idle' ? t('btnConnect') : t('btnWait');
+  orb.disabled = s === 'disconnecting';
+  $('orbLabel').textContent = s === 'connected' ? t('btnDisconnect') : s === 'idle' ? t('btnConnect') : s === 'connecting' ? t('btnCancel') : t('btnWait');
 
   const key = { idle: 'stIdle', connecting: 'stConnecting', connected: 'stConnected', disconnecting: 'stDisconnecting' }[s];
   $('stateText').textContent = t(key);
