@@ -312,6 +312,7 @@ EventsOn('status', (s) => {
     hist.down.fill(0); hist.up.fill(0);
   }
   status = s; renderStatus();
+  if (s.state === 'idle' && connectAfterIdle) { connectAfterIdle = false; doneSteps.clear(); Go.Connect(); }
 });
 EventsOn('stats', (s) => {
   stats = s;
@@ -330,14 +331,20 @@ $('modeSeg').querySelectorAll('button').forEach(b => b.addEventListener('click',
   Go.SaveSettings(settings);
   renderDevices(); renderStatus();
 }));
+// A new code typed while a connect with the old one runs: stop it, then
+// connect again as soon as the engine is idle.
+let connectAfterIdle = false;
+// Typing replaces the whole code: a full box (8 digits) would take no more.
+$('wifiCode').addEventListener('focus', (e) => setTimeout(() => e.target.select(), 0));
 $('wifiCode').addEventListener('input', (e) => {
   const v = e.target.value.replace(/\D/g, '').slice(0, 8);
   e.target.value = v;
   if (v.length === 8 || v === '') {
     const changed = settings.wifiCode !== v;
     settings.wifiCode = v;
-    Go.SaveSettings(settings);
-    if (v && status.state === 'idle') { e.target.blur(); Go.Connect(); } // code typed: connect at once
+    const saved = Go.SaveSettings(settings); // Connect reads the saved code
+    if (v && status.state === 'idle') { e.target.blur(); doneSteps.clear(); saved.then(() => Go.Connect()); } // code typed: connect at once
+    else if (v && changed && status.state === 'connecting') { e.target.blur(); connectAfterIdle = true; Go.Cancel(); }
     else if (changed) renderStatus();
   }
 });

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"teltun/internal/wifilink"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -689,6 +690,7 @@ func (e *Engine) teardown() {
 	if stop != nil {
 		close(stop)
 	}
+	wifilink.Normal()
 	if b != nil {
 		b.Close() // removes the TelTun card and its routes
 	}

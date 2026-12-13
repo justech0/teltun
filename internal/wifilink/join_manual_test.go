@@ -4,6 +4,7 @@ package wifilink
 
 import (
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 )
@@ -31,4 +32,14 @@ func TestJoinPhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("phones: %+v", ps)
+}
+
+// TestLowLatency pings the phone with the low-latency mode on.
+func TestLowLatency(t *testing.T) {
+	if err := LowLatency(); err != nil {
+		t.Fatal(err)
+	}
+	defer Normal()
+	out, _ := exec.Command("ping", "-n", "30", "192.168.49.1").CombinedOutput()
+	t.Logf("%s", out)
 }

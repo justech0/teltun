@@ -128,6 +128,9 @@ class MainActivity : Activity() {
 
     private fun buildUi(): View {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // Base margins; on Android 15+ (edge-to-edge) the listener below
+        // adds the system bars to them. Older phones never call it.
+        root.setPadding(dp(22), dp(14), dp(22), dp(10))
         root.setOnApplyWindowInsetsListener { v, ins ->
             val top: Int
             val bottom: Int

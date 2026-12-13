@@ -61,6 +61,10 @@ func (e *Engine) connectWifi(addr, code string, blockQUIC bool) error {
 		name = wifilink.PhoneIP(addr)
 	}
 	e.Logf("phone app: %s at %s", name, addr)
+	// Keep the Wi-Fi card on the phone's channel (no background scans).
+	if err := wifilink.LowLatency(); err != nil {
+		e.Logf("wifi low latency: %v", err)
+	}
 	e.setStatus(func(s *Status) { s.Device, s.Mode, s.Addr = name, "wifi", addr })
 
 	if err := e.step("stepLink"); err != nil {
