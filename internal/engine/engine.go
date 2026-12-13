@@ -266,7 +266,7 @@ func (e *Engine) connect(serial string, blockQUIC bool) error {
 		bin = "teltun-amd64"
 	}
 	e.Logf("phone cpu: %s -> %s", arch, bin)
-	e.adb(10*time.Second, "shell", "pkill -f "+phonePath)
+	e.adb(10*time.Second, "shell", "pkill -9 -f "+phonePath)
 	if out, err := e.adb(60*time.Second, "push", filepath.Join(e.runDir, "phone", bin), phonePath); err != nil {
 		return fail("errPush", fmt.Errorf("%v: %s", err, out))
 	}
@@ -345,7 +345,7 @@ func (e *Engine) startPhone() error {
 		for sc.Scan() {
 			line := strings.TrimSpace(sc.Text())
 			e.Logf("phone: %s", line)
-			if strings.Contains(line, "ready") {
+			if wire.ReadyLine(line) {
 				select {
 				case ready <- struct{}{}:
 				default:
@@ -361,7 +361,8 @@ func (e *Engine) startPhone() error {
 	}
 }
 
-func (e *Engine) openLink(port int) error {
+// dialSession opens the yamux link through the adb forward on port.
+func dialSession(port int) (*yamux.Session, error) {
 	var lastErr error
 	for i := 0; i < 5; i++ {
 		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second)
@@ -383,20 +384,70 @@ func (e *Engine) openLink(port int) error {
 			time.Sleep(500 * time.Millisecond)
 			continue
 		}
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			sess.Close()
-			return fail("errLink", err)
-		}
-		l := &link{sess: sess, ln: ln}
-		l.wg.Add(1)
-		go l.serve()
-		e.mu.Lock()
-		e.link = l
-		e.mu.Unlock()
-		return nil
+		return sess, nil
 	}
-	return fail("errLink", lastErr)
+	return nil, lastErr
+}
+
+func (e *Engine) openLink(port int) error {
+	sess, err := dialSession(port)
+	if err != nil {
+		return fail("errLink", err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		sess.Close()
+		return fail("errLink", err)
+	}
+	l := &link{sess: sess, ln: ln}
+	l.wg.Add(1)
+	go l.serve()
+	e.mu.Lock()
+	e.link = l
+	e.mu.Unlock()
+	return nil
+}
+
+// heal restarts the phone helper and swaps in a new link session, keeping
+// the TelTun card and its routes. This is what Disconnect + Connect did by
+// hand when the link was up but the phone could no longer open connections.
+func (e *Engine) heal(l *link) error {
+	e.mu.Lock()
+	old, fwd := e.phone, e.fwd
+	e.phone = nil
+	e.mu.Unlock()
+	if old != nil && old.Process != nil {
+		old.Process.Kill()
+		old.Wait()
+	}
+	// -9: a stuck or stopped helper ignores a normal kill and keeps the port.
+	var err error
+	for try := 0; try < 2; try++ {
+		e.adb(10*time.Second, "shell", "pkill -9 -f "+phonePath)
+		time.Sleep(500 * time.Millisecond) // let the old helper free its port
+		if err = e.startPhone(); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return err
+	}
+	sess, err := dialSession(fwd)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	connected := e.status.State == Connected
+	e.mu.Unlock()
+	if !connected { // the user disconnected meanwhile; teardown handles the helper
+		sess.Close()
+		return errors.New("disconnected during heal")
+	}
+	l.swap(sess).Close()
+	if err := l.probe(probeTimeout); err != nil {
+		return fmt.Errorf("after restart: %w", err)
+	}
+	return nil
 }
 
 // selfTest checks the phone can reach the internet before we take over
@@ -439,25 +490,82 @@ func (e *Engine) selfTest() (string, error) {
 }
 
 // watch reports speed every second and notices when the link dies.
+var (
+	probeEvery   = 15 * time.Second
+	probeRetry   = 5 * time.Second // next probe after a failed one
+	probeTimeout = 10 * time.Second
+	probeFails   = 2                // failed probes in a row before healing
+	healGap      = 90 * time.Second // at most one heal per gap while the phone is offline
+)
+
+// watch reports speed every second, and keeps the link working: it probes
+// the phone every probeEvery and restarts the phone helper (heal) when the
+// link is up but the phone stops opening connections, or when the helper
+// dies. Only when healing fails for good (cable out) is the link lost.
 func (e *Engine) watch(l *link, stop chan struct{}) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
+	pt := time.NewTicker(probeEvery)
+	defer pt.Stop()
 	var lastD, lastU uint64
 	last := time.Now()
+	fails := 0
+	var lastHeal time.Time
+
+	tryHeal := func(why string) bool {
+		if time.Since(lastHeal) < healGap {
+			return true // the phone is offline; wait before trying again
+		}
+		lastHeal = time.Now()
+		e.Logf("%s: restarting the phone helper", why)
+		err := e.heal(l)
+		if err == nil {
+			e.Logf("link healed")
+			fails = 0
+			return true
+		}
+		e.Logf("heal: %v", err)
+		// A live new session means the helper runs but the phone itself has
+		// no internet (no signal): keep the tunnel and keep probing.
+		return !l.session().IsClosed()
+	}
+	lost := func() {
+		e.Logf("link lost (cable or phone)")
+		go func() {
+			e.Disconnect()
+			if e.OnLost != nil {
+				e.OnLost()
+			}
+		}()
+	}
+
 	for {
 		select {
 		case <-stop:
 			return
-		case <-l.sess.CloseChan():
-			e.Logf("link lost (cable or phone)")
-			go func() {
-				e.Disconnect()
-				if e.OnLost != nil {
-					e.OnLost()
+		case <-pt.C:
+			if err := l.probe(probeTimeout); err != nil {
+				fails++
+				e.Logf("probe %d failed: %v", fails, err)
+				pt.Reset(probeRetry)
+			} else {
+				if fails > 0 {
+					pt.Reset(probeEvery)
 				}
-			}()
-			return
+				fails = 0
+			}
+			if fails >= probeFails && !tryHeal("phone stopped opening connections") {
+				lost()
+				return
+			}
 		case now := <-t.C:
+			if l.session().IsClosed() {
+				lastHeal = time.Time{} // a dead helper is always worth one restart
+				if !tryHeal("link closed") {
+					lost()
+					return
+				}
+			}
 			d, u := l.down.Load(), l.up.Load()
 			sec := now.Sub(last).Seconds()
 			if e.OnStats != nil {
@@ -508,7 +616,7 @@ func (e *Engine) teardown() {
 		if fwd != 0 {
 			e.adb(5*time.Second, "forward", "--remove", fmt.Sprintf("tcp:%d", fwd))
 		}
-		e.adb(5*time.Second, "shell", "pkill -f "+phonePath)
+		e.adb(5*time.Second, "shell", "pkill -9 -f "+phonePath)
 	}
 }
 

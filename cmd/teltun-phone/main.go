@@ -18,6 +18,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -46,6 +47,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("listen: %v", err)
 	}
+	go dialErrs.report(30 * time.Second)
 	log.Printf("ready %s (v%s)", *listen, wire.Version)
 	for {
 		c, err := ln.Accept()
@@ -106,6 +108,7 @@ func handle(c net.Conn) {
 	target := net.JoinHostPort(host, strconv.Itoa(port))
 	out, err := net.DialTimeout("tcp", target, 10*time.Second)
 	if err != nil {
+		dialErrs.add(err)
 		reply(c, 5) // connection refused
 		return
 	}
@@ -175,12 +178,37 @@ func reply(c net.Conn, code byte) {
 	c.Write([]byte{5, code, 0, 1, 0, 0, 0, 0, 0, 0})
 }
 
+// halfIdle closes a connection once one direction has ended and the other
+// has been silent this long. Without it, a server that closed while the PC
+// app keeps its side open would hold a phone socket (and a slot in the
+// operator's NAT) for hours.
+const halfIdle = 60 * time.Second
+
 func pipe(a, b net.Conn) {
 	var wg sync.WaitGroup
+	var half atomic.Bool
 	wg.Add(2)
 	cp := func(dst, src net.Conn) {
 		defer wg.Done()
-		io.Copy(dst, src)
+		buf := make([]byte, 64*1024)
+		for {
+			if half.Load() {
+				src.SetReadDeadline(time.Now().Add(halfIdle))
+			}
+			n, err := src.Read(buf)
+			if n > 0 {
+				if _, werr := dst.Write(buf[:n]); werr != nil {
+					break
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+		if !half.Swap(true) { // first side done: start the idle clock on the other
+			a.SetReadDeadline(time.Now().Add(halfIdle))
+			b.SetReadDeadline(time.Now().Add(halfIdle))
+		}
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			cw.CloseWrite()
 		} else {
@@ -190,6 +218,35 @@ func pipe(a, b net.Conn) {
 	go cp(a, b)
 	go cp(b, a)
 	wg.Wait()
+}
+
+// dialErrs counts failed outgoing connections and logs a summary, so the
+// PC log shows why the phone could not reach a site (timeout, no route...).
+var dialErrs errCount
+
+type errCount struct {
+	mu   sync.Mutex
+	n    int
+	last string
+}
+
+func (c *errCount) add(err error) {
+	c.mu.Lock()
+	c.n++
+	c.last = err.Error()
+	c.mu.Unlock()
+}
+
+func (c *errCount) report(every time.Duration) {
+	for range time.Tick(every) {
+		c.mu.Lock()
+		n, last := c.n, c.last
+		c.n = 0
+		c.mu.Unlock()
+		if n > 0 {
+			log.Printf("dial errors in %v: %d (last: %s)", every, n, last)
+		}
+	}
 }
 
 // serveUDP handles sing-box "UDP over TCP" v2: UDP packets framed inside

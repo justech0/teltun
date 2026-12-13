@@ -8,6 +8,7 @@ package wire
 
 import (
 	"io"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -30,4 +31,12 @@ func Config() *yamux.Config {
 	c.StreamCloseTimeout = 2 * time.Minute
 	c.LogOutput = io.Discard
 	return c
+}
+
+// ReadyLine reports whether a phone helper log line is its "ready" line
+// ("15:04:05 ready 127.0.0.1:1081 (v2)"). A plain substring check would
+// also match "address already in use".
+func ReadyLine(line string) bool {
+	f := strings.Fields(line)
+	return len(f) >= 2 && f[1] == "ready"
 }

@@ -170,7 +170,7 @@ func (e *Engine) connect(u USB) error {
 		for sc.Scan() {
 			line := strings.TrimSpace(sc.Text())
 			e.logf("phone: %s", line)
-			if strings.Contains(line, "ready") {
+			if wire.ReadyLine(line) {
 				select {
 				case ready <- struct{}{}:
 				default:
