@@ -4,7 +4,7 @@ import { t, setLang, getLang, apply } from './i18n';
 
 const SOURCE_URL = 'https://github.com/justech0/TelTun';
 const STEPS_USB = ['stepPrepare', 'stepDevice', 'stepPush', 'stepPhone', 'stepLink', 'stepTest', 'stepTun'];
-const STEPS_WIFI = ['stepFind', 'stepLink', 'stepTest', 'stepTun'];
+const STEPS_WIFI = ['stepFind', 'stepJoin', 'stepLink', 'stepTest', 'stepTun'];
 const wifiMode = () => settings.mode === 'wifi';
 let phones = []; // TelTun phone apps found on the Wi-Fi
 
@@ -81,9 +81,8 @@ function renderStatus() {
   // idle: show the phone that is ready, or say none is found
   let readyName = '', idleSub;
   if (wifiMode()) {
-    const p = phones.find(x => x.addr === settings.wifiAddr) || phones[0];
-    readyName = p ? (p.name || p.addr) : '';
-    idleSub = !settings.wifiCode ? t('subNeedCode') : p ? t('subReadyWifi') : t('wifiNone');
+    readyName = '';
+    idleSub = !settings.wifiCode ? t('subNeedCode') : t('subReadyWifi');
   } else {
     // the preferred phone, or any ready one (Connect falls back the same way)
     const ready = (devices || []).find(d => d.state === 'device' && d.serial === settings.device)
@@ -92,7 +91,7 @@ function renderStatus() {
     idleSub = ready ? t('subReady') : t('subIdle');
   }
   $('heroTitle').textContent = s === 'connected' ? (status.device || t('stConnected'))
-    : s === 'idle' ? (readyName || t('heroWait')) : t(key);
+    : s === 'idle' ? (readyName || t(wifiMode() ? 'heroWifi' : 'heroWait')) : t(key);
   $('heroSub').textContent = s === 'connected'
     ? (status.mode === 'wifi' ? t('subConnectedWifi') : t('subConnected'))
     : s === 'idle' ? idleSub : '';
@@ -128,7 +127,7 @@ function renderStatus() {
   if (s !== 'connected') {
     $('fUp').textContent = t('none'); $('fConn').textContent = t('none');
   }
-  $('devices').hidden = s !== 'idle';
+  $('devices').hidden = s !== 'idle' || wifiMode();
   $('modeSeg').querySelectorAll('button').forEach(b => {
     b.classList.toggle('on', b.dataset.mode === (settings.mode || 'usb'));
     b.disabled = s !== 'idle';
@@ -331,12 +330,14 @@ $('modeSeg').querySelectorAll('button').forEach(b => b.addEventListener('click',
   renderDevices(); renderStatus();
 }));
 $('wifiCode').addEventListener('input', (e) => {
-  const v = e.target.value.replace(/\D/g, '').slice(0, 6);
+  const v = e.target.value.replace(/\D/g, '').slice(0, 8);
   e.target.value = v;
-  if (v.length === 6 || v === '') {
+  if (v.length === 8 || v === '') {
+    const changed = settings.wifiCode !== v;
     settings.wifiCode = v;
     Go.SaveSettings(settings);
-    renderStatus();
+    if (v && status.state === 'idle') { e.target.blur(); Go.Connect(); } // code typed: connect at once
+    else if (changed) renderStatus();
   }
 });
 EventsOn('log', addLog);

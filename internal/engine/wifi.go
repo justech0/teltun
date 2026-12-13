@@ -39,7 +39,12 @@ func (e *Engine) connectWifi(addr, code string, blockQUIC bool) error {
 	if addr == "" || !reachable(addr) {
 		phones, err := FindPhones()
 		if err != nil || len(phones) == 0 {
-			return fail("errNoPhoneWifi", err)
+			// Not on the phone's Wi-Fi yet: join it, the code is its password.
+			e.step("stepJoin")
+			phones, err = wifilink.JoinAndFind(code, 40*time.Second, e.Logf)
+			if err != nil || len(phones) == 0 {
+				return fail("errNoPhoneWifi", err)
+			}
 		}
 		addr, name = phones[0].Addr, phones[0].Name
 		for _, p := range phones { // prefer the phone we used last time

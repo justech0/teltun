@@ -8,8 +8,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.wifi.SoftApConfiguration
 import android.net.wifi.WifiManager
+import android.net.wifi.p2p.WifiP2pConfig
+import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -23,12 +24,13 @@ import app.teltun.mobile.ShareLog
  * opened here, by this app, over the phone's mobile data; the Wi-Fi only
  * carries them between the PC and the phone (no tethering).
  *
- * Optionally starts a local-only hotspot: a Wi-Fi the PC can join that does
- * not share the phone's internet by itself.
+ * The Wi-Fi is a Wi-Fi Direct group named [SSID] whose password is the
+ * 8-digit code, on 5 GHz when the phone can: the PC joins it like any Wi-Fi.
  */
 class ShareService : Service(), ShareLog {
 
-    private var hotspot: WifiManager.LocalOnlyHotspotReservation? = null
+    private var p2p: WifiP2pManager? = null
+    private var channel: WifiP2pManager.Channel? = null
     private var wake: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var mcast: WifiManager.MulticastLock? = null
@@ -41,18 +43,19 @@ class ShareService : Service(), ShareLog {
             stopSelf()
             return START_NOT_STICKY
         }
-        val useHotspot = intent?.getBooleanExtra(EXTRA_HOTSPOT, true) ?: true
+        if (Share.state.on) return START_STICKY
         startInForeground()
         holdLocks()
+        val code = Share.code(this)
         try {
-            Mobile.startShare(Share.code(this), Share.deviceName(), this)
+            Mobile.startShare(code, Share.deviceName(), this)
         } catch (e: Exception) {
             Share.update { it.copy(error = e.message ?: "start failed") }
             stopSelf()
             return START_NOT_STICKY
         }
-        Share.update { it.copy(on = true, error = "") }
-        if (useHotspot) startHotspot() else Share.update { it.copy(ssid = "", pass = "") }
+        Share.update { State(on = true) }
+        startDirect(code)
         return START_STICKY
     }
 
@@ -91,37 +94,76 @@ class ShareService : Service(), ShareLog {
         mcast = wm.createMulticastLock("teltun:discovery").apply { acquire() } // lets broadcasts in
     }
 
-    private fun startHotspot() {
+    // ---------- Wi-Fi Direct ----------
+
+    private fun startDirect(code: String) {
         val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        if (!wm.isWifiEnabled) {
+            Share.update { it.copy(error = "wifi-off") }
+            return
+        }
+        val m = getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
+        if (m == null) {
+            Share.update { it.copy(error = "direct:unsupported") }
+            return
+        }
+        val ch = m.initialize(this, mainLooper, null)
+        p2p = m
+        channel = ch
+        // Drop a group left from an earlier run, then create ours.
         try {
-            wm.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
-                override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
-                    hotspot = reservation
-                    var ssid = ""
-                    var pass = ""
-                    if (Build.VERSION.SDK_INT >= 30) {
-                        val c: SoftApConfiguration = reservation.softApConfiguration
-                        ssid = if (Build.VERSION.SDK_INT >= 33) c.wifiSsid?.toString()?.trim('"') ?: "" else @Suppress("DEPRECATION") (c.ssid ?: "")
-                        pass = c.passphrase ?: ""
-                    } else {
-                        @Suppress("DEPRECATION")
-                        reservation.wifiConfiguration?.let { ssid = it.SSID ?: ""; pass = it.preSharedKey ?: "" }
-                    }
-                    Share.update { it.copy(ssid = ssid, pass = pass, error = "") }
-                }
-
-                override fun onFailed(reason: Int) {
-                    Share.update { it.copy(error = "hotspot:$reason") }
-                }
-
-                override fun onStopped() {
-                    Share.update { it.copy(ssid = "", pass = "") }
-                }
-            }, main)
+            m.removeGroup(ch, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() = createGroup(m, ch, code, true)
+                override fun onFailure(reason: Int) = createGroup(m, ch, code, true)
+            })
         } catch (e: SecurityException) {
-            Share.update { it.copy(error = "hotspot-permission") }
-        } catch (e: IllegalStateException) {
-            Share.update { it.copy(error = "hotspot:busy") }
+            Share.update { it.copy(error = "direct:permission") }
+        }
+    }
+
+    private fun createGroup(m: WifiP2pManager, ch: WifiP2pManager.Channel, code: String, want5: Boolean) {
+        val listener = object : WifiP2pManager.ActionListener {
+            override fun onSuccess() {
+                main.postDelayed({ readGroup(m, ch, 0) }, 700)
+            }
+
+            override fun onFailure(reason: Int) {
+                // 5 GHz is not possible on every phone: try again on any band.
+                if (want5 && Build.VERSION.SDK_INT >= 29) createGroup(m, ch, code, false)
+                else Share.update { it.copy(error = "direct:$reason") }
+            }
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val band = if (want5) WifiP2pConfig.GROUP_OWNER_BAND_5GHZ else WifiP2pConfig.GROUP_OWNER_BAND_AUTO
+                val cfg = WifiP2pConfig.Builder()
+                    .setNetworkName(SSID)
+                    .setPassphrase(code)
+                    .setGroupOperatingBand(band)
+                    .enablePersistentMode(false)
+                    .build()
+                m.createGroup(ch, cfg, listener)
+            } else {
+                m.createGroup(ch, listener) // Android 9 and older: the phone picks name and password
+            }
+        } catch (e: SecurityException) {
+            Share.update { it.copy(error = "direct:permission") }
+        }
+    }
+
+    private fun readGroup(m: WifiP2pManager, ch: WifiP2pManager.Channel, tries: Int) {
+        try {
+            m.requestGroupInfo(ch) { g ->
+                if (g == null) {
+                    if (tries < 5) main.postDelayed({ readGroup(m, ch, tries + 1) }, 600)
+                    return@requestGroupInfo
+                }
+                val freq = if (Build.VERSION.SDK_INT >= 29) g.frequency else 0
+                Share.update { it.copy(ssid = g.networkName ?: "", pass = g.passphrase ?: "", freq = freq, error = "") }
+                Share.log("Wi-Fi: ${g.networkName} ${if (freq > 0) "$freq MHz" else ""}")
+            }
+        } catch (e: SecurityException) {
+            Share.update { it.copy(error = "direct:permission") }
         }
     }
 
@@ -129,7 +171,12 @@ class ShareService : Service(), ShareLog {
 
     override fun onDestroy() {
         Mobile.stopShare()
-        runCatching { hotspot?.close() }
+        val m = p2p
+        val ch = channel
+        if (m != null && ch != null) {
+            runCatching { m.removeGroup(ch, null) }
+            if (Build.VERSION.SDK_INT >= 27) runCatching { ch.close() }
+        }
         runCatching { wake?.release() }
         runCatching { wifiLock?.release() }
         runCatching { mcast?.release() }
@@ -139,7 +186,7 @@ class ShareService : Service(), ShareLog {
 
     companion object {
         const val ACTION_STOP = "app.teltun.SHARE_STOP"
-        const val EXTRA_HOTSPOT = "hotspot"
+        const val SSID = "DIRECT-TT-TelTun" // = wire.WifiSSID on the PC
         private const val CHANNEL = "share"
         private const val NOTE_ID = 7
     }

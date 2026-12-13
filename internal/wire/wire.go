@@ -55,3 +55,11 @@ const (
 	AuthOK     = "OK"
 	AuthBad    = "NO"
 )
+
+// The phone app opens a Wi-Fi Direct group with this name, and the code
+// (8 digits) is both its Wi-Fi password and the TelTun code. The PC needs
+// only the code: it joins this Wi-Fi by itself.
+const (
+	WifiSSID = "DIRECT-TT-TelTun"
+	CodeLen  = 8
+)

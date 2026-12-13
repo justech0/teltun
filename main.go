@@ -17,7 +17,7 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
-var version = "1.3.0-beta1"
+var version = "1.3.0-beta2"
 
 func main() {
 	// Linux/macOS: the same binary, started as root, makes the TelTun card.

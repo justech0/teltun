@@ -12,6 +12,7 @@ data class State(
     val on: Boolean = false,
     val ssid: String = "",
     val pass: String = "",
+    val freq: Int = 0, // MHz of the Wi-Fi, 0 = unknown
     val error: String = "",
 )
 
@@ -35,15 +36,18 @@ object Share {
         main.post { onChange?.invoke() }
     }
 
-    /** The 6-digit code the PC must send. Kept until the user asks for a new one. */
+    /**
+     * The 8-digit code: the Wi-Fi password and the TelTun code at once, so the
+     * PC needs nothing else. Kept until the user asks for a new one.
+     */
     fun code(ctx: Context): String {
         val p = ctx.getSharedPreferences("share", Context.MODE_PRIVATE)
-        p.getString("code", null)?.let { return it }
+        p.getString("code", null)?.takeIf { it.length == 8 }?.let { return it }
         return newCode(ctx)
     }
 
     fun newCode(ctx: Context): String {
-        val c = String.format(Locale.US, "%06d", SecureRandom().nextInt(1_000_000))
+        val c = String.format(Locale.US, "%08d", SecureRandom().nextInt(100_000_000))
         ctx.getSharedPreferences("share", Context.MODE_PRIVATE).edit().putString("code", c).apply()
         return c
     }

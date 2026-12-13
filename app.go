@@ -143,7 +143,8 @@ func (a *App) wifiLoopStep(first bool) {
 	manual := a.manual
 	a.mu.Unlock()
 	want := (first && s.AutoConnect) || (s.AutoReconnect && !manual && a.peekLost())
-	if len(phones) > 0 && s.WifiCode != "" && want {
+	// No phone in sight is fine: Connect joins the phone's Wi-Fi by itself.
+	if s.WifiCode != "" && want {
 		a.wasLost()
 		a.Connect()
 	}
@@ -222,7 +223,9 @@ func (a *App) Connect() {
 		} else {
 			err = a.eng.Connect(s.Device, s.BlockQUIC)
 		}
-		if err == nil && s.HotspotWithTun {
+		// In Wi-Fi mode the PC's Wi-Fi card holds the link to the phone; its
+		// own hotspot would move the card's channel and drop that link.
+		if err == nil && s.HotspotWithTun && s.Mode != "wifi" {
 			a.HotspotStart()
 		}
 	}()
