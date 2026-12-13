@@ -21,11 +21,11 @@ import (
 // startTun creates the TelTun card. Creating a network card needs root, so
 // unless we already are root, the same binary is started again as a small
 // privileged helper (--tun-helper). The window and adb stay unprivileged.
-func startTun(socksPort int, blockQUIC bool) (io.Closer, error) {
+func startTun(socksPort int, blockQUIC bool, exclude ...string) (io.Closer, error) {
 	if os.Geteuid() == 0 {
-		return startBox(socksPort, blockQUIC)
+		return startBox(socksPort, blockQUIC, exclude...)
 	}
-	return startHelper(socksPort, blockQUIC)
+	return startHelper(socksPort, blockQUIC, exclude)
 }
 
 type helper struct {
@@ -44,7 +44,7 @@ func (h *helper) Close() error {
 	return nil
 }
 
-func startHelper(socksPort int, blockQUIC bool) (io.Closer, error) {
+func startHelper(socksPort int, blockQUIC bool, exclude []string) (io.Closer, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -62,6 +62,9 @@ func startHelper(socksPort int, blockQUIC bool) (io.Closer, error) {
 		"--socks", strconv.Itoa(socksPort), "--log", DataDir()}
 	if blockQUIC {
 		args = append(args, "--block-quic")
+	}
+	if len(exclude) > 0 {
+		args = append(args, "--exclude", strings.Join(exclude, ","))
 	}
 
 	cmd, err := elevate(exe, args)

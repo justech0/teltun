@@ -44,8 +44,10 @@ func boxContext() context.Context {
 
 // boxConfig builds the sing-box config: a virtual network card ("TelTun")
 // takes all PC traffic and sends it to the local SOCKS port, which feeds
-// the USB link. DNS also goes through the phone.
-func boxConfig(socksPort int, blockQUIC bool) string {
+// the USB link. DNS also goes through the phone. exclude lists addresses
+// that must stay outside the card (in Wi-Fi mode: the phone itself, or the
+// link would loop into its own tunnel).
+func boxConfig(socksPort int, blockQUIC bool, exclude ...string) string {
 	quic := ""
 	if blockQUIC {
 		// QUIC (UDP 443) over TCP is slow; browsers fall back to TCP.
@@ -56,6 +58,15 @@ func boxConfig(socksPort int, blockQUIC bool) string {
 		dir = DataDir()
 	}
 	logPath, _ := json.Marshal(filepath.Join(dir, "sing-box.log"))
+	excl := ""
+	if len(exclude) > 0 {
+		cidrs := make([]string, len(exclude))
+		for i, ip := range exclude {
+			cidrs[i] = ip + "/32"
+		}
+		b, _ := json.Marshal(cidrs)
+		excl = `, "route_exclude_address": ` + string(b)
+	}
 	return fmt.Sprintf(`{
   "log": {"level": "warn", "timestamp": true, "output": %s},
   "dns": {
@@ -69,7 +80,7 @@ func boxConfig(socksPort int, blockQUIC bool) string {
   "inbounds": [{
     "type": "tun", "tag": "tun-in", "interface_name": "TelTun",
     "address": ["172.19.0.1/30"], "mtu": 9000,
-    "auto_route": true, "strict_route": true, "stack": "system"
+    "auto_route": true, "strict_route": true, "stack": "system"%s
   }],
   "outbounds": [
     {"type": "socks", "tag": "phone", "server": "127.0.0.1", "server_port": %d,
@@ -85,12 +96,12 @@ func boxConfig(socksPort int, blockQUIC bool) string {
     "auto_detect_interface": false,
     "default_domain_resolver": "dns-phone"
   }
-}`, logPath, socksPort, quic)
+}`, logPath, excl, socksPort, quic)
 }
 
-func startBox(socksPort int, blockQUIC bool) (*box.Box, error) {
+func startBox(socksPort int, blockQUIC bool, exclude ...string) (*box.Box, error) {
 	ctx := boxContext()
-	opts, err := json.UnmarshalExtendedContext[option.Options](ctx, []byte(boxConfig(socksPort, blockQUIC)))
+	opts, err := json.UnmarshalExtendedContext[option.Options](ctx, []byte(boxConfig(socksPort, blockQUIC, exclude...)))
 	if err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}

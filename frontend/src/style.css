@@ -220,6 +220,15 @@ h3 { font-size: 15px; margin: 26px 0 12px; color: var(--muted); font-weight: 600
 .eye .eye-open, .eye.on .eye-off { display: none; }
 .eye.on .eye-open { display: block; }
 
+.mode-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 16px; }
+.mode-row .seg { margin-right: 0; }
+.seg button:disabled { opacity: .5; cursor: default; }
+.code-row { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted); }
+#wifiCode {
+  flex: none; width: 112px; text-align: center; letter-spacing: .32em; font-family: var(--mono);
+  font-size: 15px; padding: 7px 8px;
+}
+
 /* ---------- buttons / forms ---------- */
 .btn {
   border: 1px solid var(--stroke); background: var(--glass-hi); padding: 9px 16px; border-radius: 11px; font-weight: 600;

@@ -44,6 +44,8 @@ type Status struct {
 	Detail   string `json:"detail"`
 	Device   string `json:"device"`
 	PublicIP string `json:"publicIp"`
+	Mode     string `json:"mode"` // "usb" or "wifi"
+	Addr     string `json:"addr"` // Wi-Fi: the phone app it connected to
 	Since    int64  `json:"since"`
 }
 
@@ -91,9 +93,13 @@ type Engine struct {
 
 	phone *exec.Cmd
 	fwd   int // local adb forward port
-	link  *link
-	tun   io.Closer // the TelTun virtual network card
-	stop  chan struct{}
+
+	mode     string // "usb" or "wifi"
+	wifiAddr string
+	wifiCode string
+	link     *link
+	tun      io.Closer // the TelTun virtual network card
+	stop     chan struct{}
 
 	logMu   sync.Mutex
 	logs    []string
@@ -194,6 +200,16 @@ func (e *Engine) Devices() ([]Device, error) {
 
 // Connect brings the tunnel up. serial may be empty to pick the only phone.
 func (e *Engine) Connect(serial string, blockQUIC bool) error {
+	return e.run(func() error {
+		e.mu.Lock()
+		e.mode = "usb"
+		e.mu.Unlock()
+		return e.connect(serial, blockQUIC)
+	})
+}
+
+// run does one connect attempt and turns its error into the idle status.
+func (e *Engine) run(connect func() error) error {
 	e.mu.Lock()
 	if e.status.State != Idle {
 		e.mu.Unlock()
@@ -203,7 +219,7 @@ func (e *Engine) Connect(serial string, blockQUIC bool) error {
 	e.mu.Unlock()
 	e.setStatus(func(*Status) {})
 
-	err := e.connect(serial, blockQUIC)
+	err := connect()
 	if err != nil {
 		e.Logf("error: %v", err)
 		e.teardown()
@@ -412,6 +428,12 @@ func (e *Engine) openLink(port int) error {
 // the TelTun card and its routes. This is what Disconnect + Connect did by
 // hand when the link was up but the phone could no longer open connections.
 func (e *Engine) heal(l *link) error {
+	e.mu.Lock()
+	wifi := e.mode == "wifi"
+	e.mu.Unlock()
+	if wifi {
+		return e.healWifi(l)
+	}
 	e.mu.Lock()
 	old, fwd := e.phone, e.fwd
 	e.phone = nil

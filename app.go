@@ -97,7 +97,10 @@ func (a *App) lang() string {
 func (a *App) deviceLoop() {
 	first := true
 	for {
-		if a.eng.Status().State == engine.Idle {
+		if a.eng.Status().State == engine.Idle && a.Settings().Mode == "wifi" {
+			a.wifiLoopStep(first)
+			first = false
+		} else if a.eng.Status().State == engine.Idle {
 			devs, err := a.eng.Devices()
 			if err == nil {
 				a.mu.Lock()
@@ -124,6 +127,25 @@ func (a *App) deviceLoop() {
 			first = false
 		}
 		time.Sleep(3 * time.Second)
+	}
+}
+
+// wifiLoopStep looks for phone apps sharing on the Wi-Fi and, like the USB
+// loop, connects on start or after a drop when the user wants that.
+func (a *App) wifiLoopStep(first bool) {
+	phones, err := engine.FindPhones()
+	if err != nil {
+		return
+	}
+	runtime.EventsEmit(a.ctx, "phones", phones)
+	s := a.Settings()
+	a.mu.Lock()
+	manual := a.manual
+	a.mu.Unlock()
+	want := (first && s.AutoConnect) || (s.AutoReconnect && !manual && a.peekLost())
+	if len(phones) > 0 && s.WifiCode != "" && want {
+		a.wasLost()
+		a.Connect()
 	}
 }
 
@@ -187,7 +209,20 @@ func (a *App) Connect() {
 	s := a.settings
 	a.mu.Unlock()
 	go func() {
-		if err := a.eng.Connect(s.Device, s.BlockQUIC); err == nil && s.HotspotWithTun {
+		var err error
+		if s.Mode == "wifi" {
+			err = a.eng.ConnectWifi(s.WifiAddr, s.WifiCode, s.BlockQUIC)
+			if addr := a.eng.Status().Addr; err == nil && addr != "" && addr != s.WifiAddr {
+				a.mu.Lock()
+				a.settings.WifiAddr = addr
+				saved := a.settings
+				a.mu.Unlock()
+				settings.Save(saved)
+			}
+		} else {
+			err = a.eng.Connect(s.Device, s.BlockQUIC)
+		}
+		if err == nil && s.HotspotWithTun {
 			a.HotspotStart()
 		}
 	}()

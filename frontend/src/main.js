@@ -3,7 +3,10 @@ import { EventsOn } from '../wailsjs/runtime/runtime';
 import { t, setLang, getLang, apply } from './i18n';
 
 const SOURCE_URL = 'https://github.com/justech0/TelTun';
-const STEPS = ['stepPrepare', 'stepDevice', 'stepPush', 'stepPhone', 'stepLink', 'stepTest', 'stepTun'];
+const STEPS_USB = ['stepPrepare', 'stepDevice', 'stepPush', 'stepPhone', 'stepLink', 'stepTest', 'stepTun'];
+const STEPS_WIFI = ['stepFind', 'stepLink', 'stepTest', 'stepTun'];
+const wifiMode = () => settings.mode === 'wifi';
+let phones = []; // TelTun phone apps found on the Wi-Fi
 
 const $ = (id) => document.getElementById(id);
 let settings = {};
@@ -76,24 +79,36 @@ function renderStatus() {
   $('sideState').dataset.s = s;
 
   // idle: show the phone that is ready, or say none is found
-  // the preferred phone, or any ready one (Connect falls back the same way)
-  const ready = (devices || []).find(d => d.state === 'device' && d.serial === settings.device)
-    || (devices || []).find(d => d.state === 'device');
+  let readyName = '', idleSub;
+  if (wifiMode()) {
+    const p = phones.find(x => x.addr === settings.wifiAddr) || phones[0];
+    readyName = p ? (p.name || p.addr) : '';
+    idleSub = !settings.wifiCode ? t('subNeedCode') : p ? t('subReadyWifi') : t('wifiNone');
+  } else {
+    // the preferred phone, or any ready one (Connect falls back the same way)
+    const ready = (devices || []).find(d => d.state === 'device' && d.serial === settings.device)
+      || (devices || []).find(d => d.state === 'device');
+    readyName = ready ? (ready.model || ready.serial) : '';
+    idleSub = ready ? t('subReady') : t('subIdle');
+  }
   $('heroTitle').textContent = s === 'connected' ? (status.device || t('stConnected'))
-    : s === 'idle' ? (ready ? (ready.model || ready.serial) : t('heroWait')) : t(key);
-  $('heroSub').textContent = s === 'connected' ? t('subConnected') : s === 'idle' ? (ready ? t('subReady') : t('subIdle')) : '';
+    : s === 'idle' ? (readyName || t('heroWait')) : t(key);
+  $('heroSub').textContent = s === 'connected'
+    ? (status.mode === 'wifi' ? t('subConnectedWifi') : t('subConnected'))
+    : s === 'idle' ? idleSub : '';
 
   // progress list while connecting
   const ol = $('steps');
   ol.innerHTML = '';
   if (s === 'connecting') {
+    const STEPS = wifiMode() ? STEPS_WIFI : STEPS_USB;
     if (status.step) {
       const i = STEPS.indexOf(status.step);
       STEPS.slice(0, i).forEach(k => doneSteps.add(k));
     }
     STEPS.forEach(k => {
       const li = document.createElement('li');
-      li.textContent = t(k);
+      li.textContent = t(wifiMode() && k === 'stepLink' ? 'stepLinkWifi' : k);
       if (k === status.step) li.className = 'now';
       else if (doneSteps.has(k)) li.className = 'done';
       ol.appendChild(li);
@@ -114,6 +129,11 @@ function renderStatus() {
     $('fUp').textContent = t('none'); $('fConn').textContent = t('none');
   }
   $('devices').hidden = s !== 'idle';
+  $('modeSeg').querySelectorAll('button').forEach(b => {
+    b.classList.toggle('on', b.dataset.mode === (settings.mode || 'usb'));
+    b.disabled = s !== 'idle';
+  });
+  $('codeRow').hidden = !wifiMode();
 }
 
 // Public IP is hidden until the user asks to see it.
@@ -130,7 +150,25 @@ $('ipEye').onclick = () => { showIp = !showIp; renderIp(); };
 function renderDevices() {
   const box = $('devices');
   box.innerHTML = '';
-  if (!devices || !devices.length) {
+  if (wifiMode()) {
+    if (!phones.length) {
+      const d = document.createElement('span');
+      d.className = 'dev none'; d.innerHTML = '<svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/></svg>';
+      d.append(t('noPhonesWifi'));
+      box.appendChild(d);
+    }
+    phones.forEach(p => {
+      const d = document.createElement('span');
+      d.className = 'dev';
+      d.innerHTML = '<svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/></svg>';
+      const name = document.createElement('b');
+      name.textContent = p.name || p.addr;
+      const st = document.createElement('span');
+      st.textContent = t('stWifi');
+      d.append(name, st);
+      box.appendChild(d);
+    });
+  } else if (!devices || !devices.length) {
     const d = document.createElement('span');
     d.className = 'dev none'; d.innerHTML = '<svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/></svg>';
     d.append(t('noPhones'));
@@ -282,6 +320,25 @@ EventsOn('stats', (s) => {
   renderStats();
 });
 EventsOn('devices', (d) => { devices = d || []; if (status.state === 'idle') { renderDevices(); renderStatus(); } });
+EventsOn('phones', (p) => { phones = p || []; if (status.state === 'idle') { renderDevices(); renderStatus(); } });
+
+// ---------- USB / Wi-Fi ----------
+$('modeSeg').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+  if (status.state !== 'idle' || settings.mode === b.dataset.mode) return;
+  settings.mode = b.dataset.mode;
+  status = { state: 'idle' }; // drop the last mode's error
+  Go.SaveSettings(settings);
+  renderDevices(); renderStatus();
+}));
+$('wifiCode').addEventListener('input', (e) => {
+  const v = e.target.value.replace(/\D/g, '').slice(0, 6);
+  e.target.value = v;
+  if (v.length === 6 || v === '') {
+    settings.wifiCode = v;
+    Go.SaveSettings(settings);
+    renderStatus();
+  }
+});
 EventsOn('log', addLog);
 EventsOn('lost', () => toast(t('lost')));
 EventsOn('hotspot', (h) => { hotspot = h; renderHotspot(); });
@@ -289,6 +346,7 @@ EventsOn('hotspot', (h) => { hotspot = h; renderHotspot(); });
 // ---------- boot ----------
 (async () => {
   const snap = await Go.Snapshot();
+  setTimeout(() => { $('wifiCode').value = (snap.settings && snap.settings.wifiCode) || ''; }, 0);
   document.documentElement.dataset.os = snap.os || 'windows';
   settings = snap.settings;
   status = snap.status;

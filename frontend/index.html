@@ -78,6 +78,11 @@
           <p class="muted" id="heroSub"></p>
           <ol class="steps" id="steps"></ol>
           <div class="alert" id="alert" hidden></div>
+          <div class="mode-row">
+            <div class="seg" id="modeSeg"><button data-mode="usb">USB</button><button data-mode="wifi">Wi-Fi</button></div>
+            <label class="code-row" id="codeRow" hidden><span data-i18n="wifiCode"></span>
+              <input id="wifiCode" maxlength="6" inputmode="numeric" placeholder="••••••" spellcheck="false" autocomplete="off"/></label>
+          </div>
           <div class="devices" id="devices"></div>
         </div>
       </div>
@@ -171,6 +176,13 @@
         <div class="glass node accent"><span class="n-ic"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/></svg></span><b data-i18n="fPhone"></b><small data-i18n="fPhoneD"></small></div>
         <div class="arrow"><i></i></div>
         <div class="glass node"><span class="n-ic"><svg viewBox="0 0 24 24"><path d="M12 13v8M8.5 21h7"/><circle cx="12" cy="11" r="2"/><path d="M7.8 6.8a6 6 0 0 0 0 8.4M16.2 6.8a6 6 0 0 1 0 8.4M5 4a10 10 0 0 0 0 14M19 4a10 10 0 0 1 0 14"/></svg></span><b data-i18n="fNet"></b><small data-i18n="fNetD"></small></div>
+      </div>
+
+      <h3 data-i18n="gWifiTitle"></h3>
+      <div class="grid3 steps-grid">
+        <div class="glass card step"><span class="num">1</span><div><b data-i18n="gw1t"></b><p class="muted" data-i18n="gw1d"></p></div></div>
+        <div class="glass card step"><span class="num">2</span><div><b data-i18n="gw2t"></b><p class="muted" data-i18n="gw2d"></p></div></div>
+        <div class="glass card step"><span class="num">3</span><div><b data-i18n="gw3t"></b><p class="muted" data-i18n="gw3d"></p></div></div>
       </div>
 
       <h3 data-i18n="gSetupTitle"></h3>

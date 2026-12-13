@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 )
 
@@ -20,6 +21,7 @@ func RunHelper(args []string) int {
 	socks := fs.Int("socks", 0, "local SOCKS port of the USB link")
 	blockQUIC := fs.Bool("block-quic", false, "reject UDP 443")
 	logDir := fs.String("log", "", "folder for sing-box.log")
+	exclude := fs.String("exclude", "", "comma-separated IPs kept outside the card")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -35,7 +37,11 @@ func RunHelper(args []string) int {
 	defer conn.Close()
 	fmt.Fprintln(conn, *token)
 
-	b, err := startBox(*socks, *blockQUIC)
+	var excl []string
+	if *exclude != "" {
+		excl = strings.Split(*exclude, ",")
+	}
+	b, err := startBox(*socks, *blockQUIC, excl...)
 	if err != nil {
 		fmt.Fprintf(conn, "error: %v\n", err)
 		return 1

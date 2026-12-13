@@ -1,6 +1,12 @@
 package engine
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/common/json"
+)
 
 func TestPickDevice(t *testing.T) {
 	samsung := Device{Serial: "R58", State: "device", Model: "SM A165F"}
@@ -28,5 +34,18 @@ func TestPickDevice(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// The sing-box config must still parse with the Wi-Fi exclude list.
+func TestBoxConfigParses(t *testing.T) {
+	for _, excl := range [][]string{nil, {"192.168.43.1"}} {
+		ctx := boxContext()
+		if _, err := json.UnmarshalExtendedContext[option.Options](ctx, []byte(boxConfig(1080, true, excl...))); err != nil {
+			t.Fatalf("exclude %v: %v", excl, err)
+		}
+	}
+	if !strings.Contains(boxConfig(1080, false, "10.1.2.3"), `"10.1.2.3/32"`) {
+		t.Fatal("exclude address missing from config")
 	}
 }

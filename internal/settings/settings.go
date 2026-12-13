@@ -17,10 +17,15 @@ type Settings struct {
 	HotspotWithTun bool   `json:"hotspotWithTun"`
 	HotspotSSID    string `json:"hotspotSsid"`
 	HotspotPass    string `json:"hotspotPass"`
+
+	// Wi-Fi mode: the TelTun app on the phone serves the link over Wi-Fi.
+	Mode     string `json:"mode"`     // "usb" (default) or "wifi"
+	WifiCode string `json:"wifiCode"` // the code the phone app shows
+	WifiAddr string `json:"wifiAddr"` // last phone address, tried first
 }
 
 func Default() Settings {
-	return Settings{Language: "", AutoReconnect: true, CloseToTray: true, BlockQUIC: true}
+	return Settings{Language: "", AutoReconnect: true, CloseToTray: true, BlockQUIC: true, Mode: "usb"}
 }
 
 func path() string {

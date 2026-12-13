@@ -10,8 +10,8 @@ android {
         applicationId = "app.teltun"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.2.0-beta1"
+        versionCode = 2
+        versionName = "1.3.0-beta1"
     }
 
     buildTypes {

@@ -1,11 +1,13 @@
 package app.teltun
 
+import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -14,28 +16,56 @@ import android.hardware.usb.UsbManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import app.teltun.mobile.Mobile
+import org.json.JSONObject
 import java.util.Locale
 
-/** First test screen: connect button, status, speed and log. */
+/**
+ * Two modes, one app:
+ * - Share (on a phone): this phone's internet for a PC over Wi-Fi.
+ * - USB (on a Chromebook): a phone's internet for this device over USB.
+ */
 class MainActivity : Activity() {
 
     private lateinit var usb: UsbManager
+    private lateinit var tabShare: TextView
+    private lateinit var tabUsb: TextView
+    private lateinit var sharePanel: View
+    private lateinit var usbPanel: View
+
+    // USB panel
     private lateinit var status: TextView
     private lateinit var sub: TextView
     private lateinit var button: Button
     private lateinit var speed: TextView
     private lateinit var logView: TextView
 
+    // Share panel
+    private lateinit var shareStatus: TextView
+    private lateinit var shareSub: TextView
+    private lateinit var shareButton: Button
+    private lateinit var useHotspot: CheckBox
+    private lateinit var wifiName: TextView
+    private lateinit var wifiPass: TextView
+    private lateinit var codeView: TextView
+    private lateinit var shareSpeed: TextView
+    private lateinit var shareLog: TextView
+
     private val tr = Locale.getDefault().language == "tr"
     private fun t(en: String, trText: String) = if (tr) trText else en
+    private val main = Handler(Looper.getMainLooper())
+    private var lastDown = 0L
+    private var lastUp = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,21 +73,58 @@ class MainActivity : Activity() {
         Mobile.init(filesDir.path, Tel)
         setContentView(buildUi())
         Tel.onChange = { render() }
+        Share.onChange = { renderShare() }
         val filter = IntentFilter(ACTION_USB_PERMISSION)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(permReceiver, filter, RECEIVER_NOT_EXPORTED)
         else registerReceiver(permReceiver, filter)
+        // A Chromebook (or anything without a SIM) starts in USB mode.
+        val isPhone = packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) &&
+            !packageManager.hasSystemFeature("org.chromium.arc")
+        showTab(if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED || !isPhone) "usb" else "share")
         render()
+        renderShare()
+        main.post(statsTick)
     }
 
     override fun onDestroy() {
         unregisterReceiver(permReceiver)
         Tel.onChange = null
+        Share.onChange = null
+        main.removeCallbacks(statsTick)
         super.onDestroy()
     }
 
     // ---------- UI ----------
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun gradient() = GradientDrawable(
+        GradientDrawable.Orientation.LEFT_RIGHT,
+        intArrayOf(Color.parseColor("#22d3ee"), Color.parseColor("#6366f1"), Color.parseColor("#a855f7")),
+    ).apply { cornerRadius = dp(14).toFloat() }
+
+    private fun card() = GradientDrawable().apply {
+        setColor(Color.parseColor("#1affffff"))
+        setStroke(dp(1), Color.parseColor("#29ffffff"))
+        cornerRadius = dp(16).toFloat()
+    }
+
+    private fun text(size: Float, color: String, bold: Boolean = false) = TextView(this).apply {
+        textSize = size
+        setTextColor(Color.parseColor(color))
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+    }
+
+    private fun bigButton(onClick: () -> Unit) = Button(this).apply {
+        textSize = 16f
+        setTextColor(Color.WHITE)
+        isAllCaps = false
+        background = gradient()
+        setOnClickListener { onClick() }
+    }
+
+    private fun lp(h: Int = LinearLayout.LayoutParams.WRAP_CONTENT, top: Int = 0) =
+        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h).apply { topMargin = dp(top) }
 
     private fun buildUi(): View {
         val root = LinearLayout(this).apply {
@@ -68,66 +135,187 @@ class MainActivity : Activity() {
                 intArrayOf(Color.parseColor("#0f1a3d"), Color.parseColor("#0a0c22"), Color.parseColor("#2a1052")),
             )
         }
-        root.addView(TextView(this).apply {
-            text = "TelTun"
-            textSize = 26f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-        })
-        root.addView(TextView(this).apply {
-            text = "Made by Enes"
-            textSize = 12f
-            setTextColor(Color.parseColor("#8890b5"))
-        })
-        status = TextView(this).apply {
-            textSize = 22f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            setPadding(0, dp(28), 0, dp(4))
+        root.addView(text(26f, "#ffffff", true).apply { text = "TelTun" })
+        root.addView(text(12f, "#8890b5").apply { text = "Made by Enes" })
+
+        val tabs = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = card()
+            setPadding(dp(4), dp(4), dp(4), dp(4))
         }
-        root.addView(status)
-        sub = TextView(this).apply {
+        fun tab(label: String, key: String) = TextView(this).apply {
+            text = label
             textSize = 14f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(10))
+            setOnClickListener { showTab(key) }
+        }
+        tabShare = tab(t("Share", "Paylaş"), "share")
+        tabUsb = tab(t("USB connect", "USB ile bağlan"), "usb")
+        tabs.addView(tabShare, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        tabs.addView(tabUsb, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(tabs, lp(top = 18))
+
+        val frame = FrameLayout(this)
+        sharePanel = buildSharePanel()
+        usbPanel = buildUsbPanel()
+        frame.addView(sharePanel)
+        frame.addView(usbPanel)
+        root.addView(frame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        return root
+    }
+
+    private fun showTab(key: String) {
+        sharePanel.visibility = if (key == "share") View.VISIBLE else View.GONE
+        usbPanel.visibility = if (key == "usb") View.VISIBLE else View.GONE
+        for ((v, on) in listOf(tabShare to (key == "share"), tabUsb to (key == "usb"))) {
+            v.background = if (on) gradient() else null
+            v.setTextColor(if (on) Color.WHITE else Color.parseColor("#b7bde0"))
+            v.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
+        }
+    }
+
+    private fun buildSharePanel(): View {
+        val p = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        shareStatus = text(22f, "#ffffff", true).apply { setPadding(0, dp(20), 0, dp(4)) }
+        p.addView(shareStatus)
+        shareSub = text(14f, "#b7bde0")
+        p.addView(shareSub)
+        shareButton = bigButton { onShareButton() }
+        p.addView(shareButton, lp(dp(56), 18))
+        useHotspot = CheckBox(this).apply {
+            text = t("Open this phone's own Wi-Fi (local hotspot, no tethering)",
+                "Telefonun kendi Wi-Fi'ını aç (yerel etkin nokta, paylaşım değil)")
             setTextColor(Color.parseColor("#b7bde0"))
+            isChecked = getSharedPreferences("share", MODE_PRIVATE).getBoolean("hotspot", true)
+            setOnCheckedChangeListener { _, c -> getSharedPreferences("share", MODE_PRIVATE).edit().putBoolean("hotspot", c).apply() }
         }
-        root.addView(sub)
-        button = Button(this).apply {
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            isAllCaps = false
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#22d3ee"), Color.parseColor("#6366f1"), Color.parseColor("#a855f7")),
-            ).apply { cornerRadius = dp(14).toFloat() }
-            setOnClickListener { onButton() }
+        p.addView(useHotspot, lp(top = 8))
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = card()
+            setPadding(dp(18), dp(14), dp(18), dp(14))
         }
-        root.addView(button, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply {
-            topMargin = dp(20)
+        box.addView(text(12f, "#8890b5").apply { text = t("Wi-Fi name", "Wi-Fi adı") })
+        wifiName = text(17f, "#ffffff", true).apply { setTextIsSelectable(true) }
+        box.addView(wifiName)
+        box.addView(text(12f, "#8890b5").apply { text = t("Password", "Şifre"); setPadding(0, dp(10), 0, 0) })
+        wifiPass = text(17f, "#ffffff", true).apply { setTextIsSelectable(true) }
+        box.addView(wifiPass)
+        box.addView(text(12f, "#8890b5").apply { text = t("Code for TelTun on the PC", "Bilgisayardaki TelTun için kod"); setPadding(0, dp(10), 0, 0) })
+        val codeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        codeView = text(34f, "#22d3ee", true).apply { letterSpacing = 0.15f }
+        codeRow.addView(codeView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        codeRow.addView(text(13f, "#a5b4fc").apply {
+            text = t("New code", "Yeni kod")
+            setPadding(dp(12), dp(8), 0, dp(8))
+            setOnClickListener { Share.newCode(this@MainActivity); renderShare() }
         })
-        root.addView(CheckBox(this).apply {
+        box.addView(codeRow)
+        p.addView(box, lp(top = 16))
+
+        shareSpeed = text(16f, "#ffffff").apply { setPadding(0, dp(14), 0, dp(8)) }
+        p.addView(shareSpeed)
+        shareLog = text(11f, "#9aa3cc").apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
+        p.addView(ScrollView(this).apply { addView(shareLog) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        return p
+    }
+
+    private fun buildUsbPanel(): View {
+        val p = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        status = text(22f, "#ffffff", true).apply { setPadding(0, dp(20), 0, dp(4)) }
+        p.addView(status)
+        sub = text(14f, "#b7bde0")
+        p.addView(sub)
+        button = bigButton { onButton() }
+        p.addView(button, lp(dp(56), 18))
+        p.addView(CheckBox(this).apply {
             text = t("Block QUIC (faster for most sites)", "QUIC engelle (çoğu sitede daha hızlı)")
             setTextColor(Color.parseColor("#b7bde0"))
             isChecked = Tel.blockQuic
             setOnCheckedChangeListener { _, c -> Tel.blockQuic = c }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(8)
-        })
-        speed = TextView(this).apply {
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            setPadding(0, dp(18), 0, dp(10))
-        }
-        root.addView(speed)
-        logView = TextView(this).apply {
-            textSize = 11f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#9aa3cc"))
-            setTextIsSelectable(true)
-        }
-        root.addView(ScrollView(this).apply { addView(logView) },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        return root
+        }, lp(top = 8))
+        speed = text(18f, "#ffffff").apply { setPadding(0, dp(18), 0, dp(10)) }
+        p.addView(speed)
+        logView = text(11f, "#9aa3cc").apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
+        p.addView(ScrollView(this).apply { addView(logView) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        return p
     }
+
+    // ---------- share mode ----------
+
+    private fun mbps(bps: Double) = String.format(Locale.US, "%.1f", bps * 8 / 1e6)
+
+    private val statsTick = object : Runnable {
+        override fun run() {
+            if (Share.state.on) {
+                val j = JSONObject(Mobile.shareStats())
+                val d = j.optLong("down"); val u = j.optLong("up")
+                val links = j.optLong("links")
+                shareSpeed.text = if (links > 0)
+                    "↓ ${mbps((d - lastDown).toDouble())} Mbps    ↑ ${mbps((u - lastUp).toDouble())} Mbps    · ${j.optLong("streams")}"
+                else t("Waiting for the PC…", "Bilgisayar bekleniyor…")
+                shareSub.text = if (links > 0) t("PC connected.", "Bilgisayar bağlı.") else shareSub.text
+                lastDown = d; lastUp = u
+            }
+            main.postDelayed(this, 1000)
+        }
+    }
+
+    private fun renderShare() {
+        val s = Share.state
+        codeView.text = Share.code(this)
+        shareStatus.text = if (s.on) t("Sharing", "Paylaşılıyor") else t("Not sharing", "Paylaşım kapalı")
+        shareButton.text = if (s.on) t("Stop sharing", "Paylaşımı durdur") else t("Start sharing", "Paylaşımı başlat")
+        useHotspot.isEnabled = !s.on
+        wifiName.text = when {
+            s.ssid.isNotEmpty() -> s.ssid
+            s.on && useHotspot.isChecked && s.error.isEmpty() -> t("Opening…", "Açılıyor…")
+            s.on -> t("Your hotspot or the same Wi-Fi", "Etkin noktan ya da aynı Wi-Fi")
+            else -> "—"
+        }
+        wifiPass.text = s.pass.ifEmpty { "—" }
+        shareSub.text = when {
+            s.error.startsWith("hotspot") -> t(
+                "Could not open the local Wi-Fi. Turn on your normal hotspot, or put both on the same Wi-Fi, then connect the PC to it.",
+                "Yerel Wi-Fi açılamadı. Normal etkin noktanı aç ya da ikisini aynı Wi-Fi'a bağla, sonra bilgisayarı ona bağla.")
+            s.error.isNotEmpty() -> s.error
+            s.on -> t("Connect the PC to this Wi-Fi, open TelTun, choose Wi-Fi and press Connect.",
+                "Bilgisayarı bu Wi-Fi'a bağla, TelTun'u aç, Wi-Fi'ı seç ve Bağlan'a bas.")
+            else -> t("Your PC uses this phone's internet over Wi-Fi. No cable, no tethering.",
+                "Bilgisayar bu telefonun internetini Wi-Fi ile kullanır. Kablo yok, internet paylaşımı yok.")
+        }
+        synchronized(Share.log) { shareLog.text = Share.log.joinToString("\n") }
+    }
+
+    private fun onShareButton() {
+        if (Share.state.on) {
+            startService(Intent(this, ShareService::class.java).setAction(ShareService.ACTION_STOP))
+            return
+        }
+        val need = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 33) {
+            need += Manifest.permission.POST_NOTIFICATIONS
+            if (useHotspot.isChecked) need += Manifest.permission.NEARBY_WIFI_DEVICES
+        } else if (useHotspot.isChecked) {
+            need += Manifest.permission.ACCESS_FINE_LOCATION
+        }
+        val missing = need.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), REQ_SHARE) else startShare()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == REQ_SHARE) startShare() // without the hotspot permission it falls back to "same Wi-Fi"
+    }
+
+    private fun startShare() {
+        lastDown = 0; lastUp = 0
+        val i = Intent(this, ShareService::class.java).putExtra(ShareService.EXTRA_HOTSPOT, useHotspot.isChecked)
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+    }
+
+    // ---------- USB mode (Chromebook) ----------
 
     private val errText: Map<String, Pair<String, String>> = mapOf(
         "errNoDevice" to ("No phone found. Plug it in and turn on USB debugging." to
@@ -151,8 +339,6 @@ class MainActivity : Activity() {
         "stepLink" to ("Opening the USB link" to "USB hattı açılıyor"),
         "stepTest" to ("Testing the internet" to "İnternet deneniyor"),
     )
-
-    private fun mbps(bps: Double) = String.format(Locale.US, "%.1f", bps * 8 / 1e6)
 
     private fun render() {
         when (Tel.state) {
@@ -191,8 +377,6 @@ class MainActivity : Activity() {
         }
         synchronized(Tel.log) { logView.text = Tel.log.joinToString("\n") }
     }
-
-    // ---------- connect flow ----------
 
     private fun onButton() {
         if (Tel.state == "connected") {
@@ -259,5 +443,6 @@ class MainActivity : Activity() {
     companion object {
         private const val ACTION_USB_PERMISSION = "app.teltun.USB_PERMISSION"
         private const val REQ_VPN = 7
+        private const val REQ_SHARE = 8
     }
 }

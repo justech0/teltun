@@ -40,3 +40,18 @@ func ReadyLine(line string) bool {
 	f := strings.Fields(line)
 	return len(f) >= 2 && f[1] == "ready"
 }
+
+// Wi-Fi mode: the TelTun app on the phone listens on its Wi-Fi side.
+const (
+	WifiPort      = 47101 // TCP: the link
+	DiscoveryPort = 47102 // UDP: "where is the phone?"
+
+	DiscoverAsk   = "TELTUN?"
+	DiscoverReply = "TELTUN"
+
+	// A Wi-Fi link starts with "TELTUN <code>\n"; the phone answers
+	// "OK\n" (then yamux starts) or "NO\n" (wrong code, link closed).
+	AuthPrefix = "TELTUN "
+	AuthOK     = "OK"
+	AuthBad    = "NO"
+)
