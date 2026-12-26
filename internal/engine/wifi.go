@@ -148,22 +148,48 @@ func dialWifi(addr, code string) (*yamux.Session, error) {
 	return sess, nil
 }
 
+// Wi-Fi heal timing: how long a dropped link is retried before the PC gets
+// its normal network back, and how often the Wi-Fi is asked to join again.
+var (
+	wifiHealFor  = 25 * time.Second
+	wifiRejoinIn = 8 * time.Second
+)
+
 // healWifi opens a fresh link to the phone app; there is no helper to
-// restart, the app on the phone keeps running.
-func (e *Engine) healWifi(l *link) error {
+// restart, the app on the phone keeps running. When the Wi-Fi itself
+// dropped (out of reach for a moment, the phone opened it again) the PC
+// joins it again first; the tunnel stays up meanwhile.
+func (e *Engine) healWifi(l *link, stop <-chan struct{}) error {
 	e.mu.Lock()
 	addr, code := e.wifiAddr, e.wifiCode
 	e.mu.Unlock()
-	sess, err := dialWifi(addr, code)
-	if err != nil {
-		return err
+	var sess *yamux.Session
+	var lastJoin time.Time
+	for end := time.Now().Add(wifiHealFor); ; {
+		var err error
+		if sess, err = dialWifi(addr, code); err == nil {
+			break
+		}
+		if errors.Is(err, wifilink.ErrWrongCode) || time.Now().After(end) {
+			return err
+		}
+		if time.Since(lastJoin) > wifiRejoinIn {
+			lastJoin = time.Now()
+			if jerr := wifilink.Rejoin(code); jerr != nil {
+				e.Logf("wifi rejoin: %v", jerr)
+			}
+		}
+		select {
+		case <-stop:
+			return errors.New("disconnected during heal")
+		case <-time.After(time.Second):
+		}
 	}
-	e.mu.Lock()
-	connected := e.status.State == Connected
-	e.mu.Unlock()
-	if !connected {
+	select {
+	case <-stop:
 		sess.Close()
 		return errors.New("disconnected during heal")
+	default:
 	}
 	l.swap(sess).Close()
 	if err := l.probe(probeTimeout); err != nil {

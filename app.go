@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"os/signal"
 	goruntime "runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -30,6 +31,7 @@ type App struct {
 	settings settings.Settings
 	devices  []engine.Device
 	manual   bool // user pressed Disconnect; do not auto-reconnect
+	retry    int  // connects tried since a Wi-Fi link dropped
 	lost     bool // link dropped by itself; reconnect when phone is back
 }
 
@@ -145,8 +147,32 @@ func (a *App) wifiLoopStep(first bool) {
 	want := (first && s.AutoConnect) || (s.AutoReconnect && !manual && a.peekLost())
 	// No phone in sight is fine: Connect joins the phone's Wi-Fi by itself.
 	if s.WifiCode != "" && want {
-		a.wasLost()
+		if a.wasLost() {
+			a.mu.Lock()
+			a.retry++
+			a.mu.Unlock()
+		}
 		a.Connect()
+	}
+}
+
+// wifiRetries is how often a dropped Wi-Fi link is tried again. Each try
+// takes the PC off its own Wi-Fi for a moment, so it must end.
+const wifiRetries = 3
+
+// connected notes how a connect ended: after a drop, a failed try is
+// followed by another one until wifiRetries is reached.
+func (a *App) connected(err error, wifi bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err == nil || a.manual || !wifi {
+		a.retry = 0
+		return
+	}
+	if a.retry > 0 && a.retry < wifiRetries && !strings.Contains(err.Error(), "errWrongCode") {
+		a.lost = true
+	} else {
+		a.retry = 0
 	}
 }
 
@@ -227,6 +253,7 @@ func (a *App) Connect() {
 		} else {
 			err = a.eng.Connect(s.Device, s.BlockQUIC)
 		}
+		a.connected(err, s.Mode == "wifi")
 		// In Wi-Fi mode the PC's Wi-Fi card holds the link to the phone; its
 		// own hotspot would move the card's channel and drop that link.
 		if err == nil && s.HotspotWithTun && s.Mode != "wifi" {

@@ -343,8 +343,8 @@ class MainActivity : Activity() {
 
     private fun shareError(e: String): String? = when {
         e.isEmpty() -> null
-        e == "wifi-off" -> t("Turn on Wi-Fi (it does not need to join a network), then tap again.",
-            "Wi-Fi'ı aç (bir ağa bağlanması gerekmez), sonra tekrar dokun.")
+        e == "wifi-off" -> t("Turn on Wi-Fi (it does not need to join a network). Sharing goes on by itself.",
+            "Wi-Fi'ı aç (bir ağa bağlanması gerekmez). Paylaşım kendisi devam eder.")
         e == "direct:permission" -> t("TelTun needs the Nearby devices permission to open its Wi-Fi.",
             "TelTun'un Wi-Fi açabilmesi için Yakındaki cihazlar izni gerekli.")
         e.startsWith("direct:") -> t("If the phone's hotspot is on, turn it off. Then stop and start again.",

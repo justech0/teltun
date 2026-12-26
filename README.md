@@ -3,14 +3,14 @@
 </p>
 
 <h1 align="center">TelTun</h1>
-<p align="center"><b>Share your Android phone's mobile internet with your computer over USB.</b><br/>Windows · Linux<br/>
+<p align="center"><b>Share your Android phone's mobile internet with your computer, over USB or Wi-Fi.</b><br/>Windows · Linux<br/>
 Made by Enes · English / Türkçe</p>
 
 ---
 
 ## English
 
-TelTun turns a USB cable into a full-speed internet line from your Android phone to your Windows or Linux computer. It skips the phone's tethering mode entirely: a helper on the phone makes every connection itself, so the operator sees ordinary phone traffic and its tethering limits never kick in. No app to install on the phone, no drivers, just one program and one button.
+TelTun turns a USB cable into a full-speed internet line from your Android phone to your Windows or Linux computer. It skips the phone's tethering mode entirely: a helper on the phone makes every connection itself, so the operator sees ordinary phone traffic and its tethering limits never kick in. Over USB there is no app to install on the phone and no drivers, just one program and one button. If you don't want a cable, the TelTun app on the phone does the same over Wi-Fi.
 
 ### Why not normal USB tethering?
 Android already has USB tethering, but many operators limit it: they block it, slow it down, or give it a small separate quota. They can do this because in tethering mode the phone works as a router. It may switch to a special tethering APN, and the PC's packets pass through with the PC's own TTL, so the operator can tell they come from another device.
@@ -24,6 +24,7 @@ On a Redmi Note 13 Pro 5G this gave about **220 Mbps**, where a well-known "hide
 
 ### Features
 - One-click **Connect / Disconnect**
+- **USB or Wi-Fi**: the same program does both, switch between them on the main screen
 - Live **download / upload speed** with charts
 - **Mobile hotspot** button: share the tunnel with other devices over Wi-Fi
 - **Tray icon**, start at sign-in, auto reconnect
@@ -36,9 +37,17 @@ On a Redmi Note 13 Pro 5G this gave about **220 Mbps**, where a well-known "hide
 3. Plug in the cable. Unlock the phone and tap **Allow** on the USB debugging prompt (tick *Always allow*).
 4. Open TelTun and press **Connect**.
 
+### Without a cable (Wi-Fi)
+1. Install `TelTun.apk` on the phone (Android 8 or newer) and allow the permission it asks for. Turn the phone's Wi-Fi on; it does not have to join a network.
+2. Open TelTun on the phone and tap the big button. The phone opens its own Wi-Fi, on 5 GHz if it can, and shows an 8-digit code.
+3. On the PC choose **Wi-Fi** in TelTun and type the code. The PC joins the phone's Wi-Fi and connects by itself. The code is remembered, so next time **Connect** is enough.
+
+If the Wi-Fi drops for a moment, TelTun joins it again. While it is connected this way the PC's own Wi-Fi card is busy with the phone, so TelTun turns the PC's mobile hotspot off. On Android 9 and older the phone picks the Wi-Fi name and password itself: join that Wi-Fi by hand, then type the code.
+
 ### Download
 Get the files from [Releases](https://github.com/justech0/TelTun/releases/latest).
 - **Windows 10/11:** `TelTun.exe`. It asks for admin rights when it opens.
+- **Android phone, only for Wi-Fi mode:** `TelTun.apk`
 - **Ubuntu / Debian / Mint:** `sudo apt install ./teltun_*_amd64.deb`
 - **Other Linux:** unpack `TelTun-*-linux-amd64.tar.gz` and run `sudo ./install.sh`. Needs webkit2gtk-4.1 and polkit.
 
@@ -71,6 +80,8 @@ Project layout:
 |---|---|
 | `cmd/teltun-phone` | Helper that runs on the phone (SOCKS5 + UDP-over-TCP inside yamux) |
 | `internal/engine` | adb control, USB link, sing-box TUN |
+| `internal/wifilink` | Wi-Fi mode on the PC: join the phone's Wi-Fi, find the app, open the link |
+| `android`, `mobile` | The TelTun app on the phone (Wi-Fi mode) |
 | `internal/hotspot` | Hotspot: Windows Mobile hotspot (WinRT), NetworkManager on Linux |
 | `internal/autostart` | Start at sign-in: Task Scheduler, XDG autostart |
 | `frontend` | Glass UI (HTML/CSS/JS), translations in `src/i18n.js` |
@@ -84,7 +95,7 @@ Project layout:
 
 ## Türkçe
 
-TelTun, USB kablosuyla telefonundan Windows veya Linux bilgisayarına uzanan hızlı bir internet hattına çevirir. Telefonun tethering modunu kullanmaz. Operatör sıradan telefon trafiği görür, tethering sınırları hiç devreye girmez. Telefona ekstra bir uygulama kurmana gerek yok. TelTun'u kullanman yeterli
+TelTun, USB kablosunu veya Wi-Fi'ı telefonundan Windows veya Linux bilgisayarına uzanan hızlı bir internet hattına çevirir. Telefonun tethering modunu kullanmaz. Operatör sıradan telefon trafiği görür, tethering sınırları hiç devreye girmez. USB ile telefona ekstra bir uygulama kurmana gerek yok. Kabloyla uğraşmak istemezsen telefondaki TelTun uygulaması aynı işi Wi-Fi ile yapar.
 
 ### Normal USB tethering'den farkı ne?
 Android'de zaten USB tethering yani usb den internet paylaşımı mevcut. Fakat birçok operatör sınırlar koyuyor engelliyor, yavaşlatıyor ya da ayrı ve küçük bir kota veriyor.Çünkü tethering modunda telefon bir router gibi çalışır. Özel bir tethering APN'sine geçebilir, bilgisayarın paketleri de bilgisayarın kendi TTL değeriyle geçer. Operatör böylece trafiğin başka bir cihazdan geldiğini anlar.
@@ -98,6 +109,7 @@ Redmi Note 13 Pro 5G ile yaklaşık **220 Mbps** alındı. Bilinen bir "tetherin
 
 ### Özellikler
 - Tek tıkla **Bağlan / Kes**
+- **USB veya Wi-Fi**: ikisini de aynı program yapar, ana ekrandan geçersin
 - Grafikli anlık **indirme / yükleme hızı**
 - **Mobil etkin nokta** düğmesi: tüneli Wi-Fi ile başka cihazlarla paylaş
 - **Sistem tepsisi**, oturum açınca başlat, kopunca yeniden bağlan
@@ -110,9 +122,17 @@ Redmi Note 13 Pro 5G ile yaklaşık **220 Mbps** alındı. Bilinen bir "tetherin
 3. Kabloyu tak. Telefonun kilidini aç, USB hata ayıklama sorusunda **İzin ver**'e dokun (*Her zaman izin ver*'i işaretle).
 4. TelTun'u aç ve **Bağlan**'a bas.
 
+### Kablosuz (Wi-Fi)
+1. Telefona `TelTun.apk`'yı kur (Android 8 veya üstü) ve istediği izni ver. Telefonun Wi-Fi'ı açık olsun, bir ağa bağlı olması gerekmez.
+2. Telefonda TelTun'u aç ve büyük düğmeye dokun. Telefon kendi Wi-Fi'ını açar (yapabiliyorsa 5 GHz) ve 8 haneli bir kod gösterir.
+3. Bilgisayarda TelTun'da **Wi-Fi**'ı seç ve kodu yaz. Bilgisayar telefonun Wi-Fi'ına kendisi katılır ve bağlanır. Kod hatırlanır, sonraki sefer **Bağlan** yeter.
+
+Wi-Fi bir an koparsa TelTun kendisi yeniden katılır. Bu modda bilgisayarın Wi-Fi kartı telefona ayrıldığı için TelTun bilgisayarın mobil etkin noktasını kapatır. Android 9 ve öncesinde Wi-Fi adını ve şifresini telefon seçer: o Wi-Fi'a elle bağlan, sonra kodu yaz.
+
 ### İndirme
 Dosyalar [Releases](https://github.com/justech0/TelTun/releases/latest) sayfasında.
 - **Windows 10/11:** `TelTun.exe`. Açılırken yönetici izni ister.
+- **Android telefon, sadece Wi-Fi modu için:** `TelTun.apk`
 - **Ubuntu / Debian / Mint:** `sudo apt install ./teltun_*_amd64.deb`
 - **Diğer Linux:** `TelTun-*-linux-amd64.tar.gz` dosyasını aç ve `sudo ./install.sh` çalıştır. webkit2gtk-4.1 ve polkit gerekir.
 

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	box "github.com/sagernet/sing-box"
@@ -42,6 +43,8 @@ func boxContext() context.Context {
 	return box.Context(context.Background(), in, out, endpoint.NewRegistry(), d, service.NewRegistry())
 }
 
+const maxBoxLog = 5 << 20
+
 // boxConfig builds the sing-box config: a virtual network card ("TelTun")
 // takes all PC traffic and sends it to the local SOCKS port, which feeds
 // the USB link. DNS also goes through the phone. exclude lists addresses
@@ -57,7 +60,11 @@ func boxConfig(socksPort int, blockQUIC bool, exclude ...string) string {
 	if dir == "" {
 		dir = DataDir()
 	}
-	logPath, _ := json.Marshal(filepath.Join(dir, "sing-box.log"))
+	logFile := filepath.Join(dir, "sing-box.log")
+	if st, err := os.Stat(logFile); err == nil && st.Size() > maxBoxLog {
+		os.Remove(logFile) // sing-box only appends: start over when it is big
+	}
+	logPath, _ := json.Marshal(logFile)
 	excl := ""
 	if len(exclude) > 0 {
 		cidrs := make([]string, len(exclude))

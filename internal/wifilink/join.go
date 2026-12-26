@@ -2,10 +2,41 @@ package wifilink
 
 import (
 	"errors"
+	"net"
 	"time"
 
 	"teltun/internal/wire"
 )
+
+// phoneNet is the network of every Android Wi-Fi Direct group: the phone is
+// always 192.168.49.1 in it.
+var phoneNet = net.IPNet{IP: net.IPv4(192, 168, 49, 0).To4(), Mask: net.CIDRMask(24, 32)}
+
+// OnPhoneWifi reports whether this PC has an address in the phone's Wi-Fi.
+func OnPhoneWifi() bool {
+	addrs, _ := net.InterfaceAddrs()
+	return hasPhoneAddr(addrs)
+}
+
+func hasPhoneAddr(addrs []net.Addr) bool {
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && phoneNet.Contains(n.IP) {
+			return true
+		}
+	}
+	return false
+}
+
+// Rejoin asks the PC to join the phone's Wi-Fi again, unless it is on it.
+func Rejoin(code string) error {
+	if !validCode(code) {
+		return ErrNoWifi
+	}
+	if OnPhoneWifi() {
+		return nil
+	}
+	return joinOS(wire.WifiSSID, code)
+}
 
 // ErrNoWifi means the PC could not join the phone's Wi-Fi.
 var ErrNoWifi = errors.New("phone Wi-Fi not joined")
@@ -41,7 +72,7 @@ func JoinAndFind(code string, wait time.Duration, abort <-chan struct{}, logf fu
 			return nil, errAborted
 		default:
 		}
-		if err := joinOS(wire.WifiSSID, code); err != nil {
+		if err := Rejoin(code); err != nil {
 			lastErr = err
 		} else {
 			// Getting an address takes a few seconds after joining.
@@ -53,7 +84,11 @@ func JoinAndFind(code string, wait time.Duration, abort <-chan struct{}, logf fu
 					return nil, errAborted
 				}
 			}
-			lastErr = errors.New("joined, but no answer from the phone app")
+			if OnPhoneWifi() {
+				lastErr = errors.New("joined, but no answer from the phone app")
+			} else {
+				lastErr = errors.New("the phone's Wi-Fi is not in reach, or the code is wrong")
+			}
 		}
 		if logf != nil {
 			logf("wifi join: %v", lastErr)

@@ -191,10 +191,13 @@ func (e *Engine) Cancel() {
 		return
 	}
 	e.aborting = true
+	// Set before the connect can end: later it would overwrite its Idle and
+	// leave the button stuck on "disconnecting".
+	e.status.State = Disconnecting
 	close(e.abort)
 	e.mu.Unlock()
 	e.Logf("cancel")
-	e.setStatus(func(s *Status) { s.State = Disconnecting })
+	e.setStatus(func(*Status) {})
 }
 
 func (e *Engine) prepare() error {
@@ -493,12 +496,12 @@ func (e *Engine) openLink(port int) error {
 // heal restarts the phone helper and swaps in a new link session, keeping
 // the TelTun card and its routes. This is what Disconnect + Connect did by
 // hand when the link was up but the phone could no longer open connections.
-func (e *Engine) heal(l *link) error {
+func (e *Engine) heal(l *link, stop <-chan struct{}) error {
 	e.mu.Lock()
 	wifi := e.mode == "wifi"
 	e.mu.Unlock()
 	if wifi {
-		return e.healWifi(l)
+		return e.healWifi(l, stop)
 	}
 	e.mu.Lock()
 	old, fwd := e.phone, e.fwd
@@ -600,13 +603,21 @@ func (e *Engine) watch(l *link, stop chan struct{}) {
 	fails := 0
 	var lastHeal time.Time
 
+	stopped := func() bool {
+		select {
+		case <-stop:
+			return true
+		default:
+			return false
+		}
+	}
 	tryHeal := func(why string) bool {
 		if time.Since(lastHeal) < healGap {
 			return true // the phone is offline; wait before trying again
 		}
 		lastHeal = time.Now()
-		e.Logf("%s: restarting the phone helper", why)
-		err := e.heal(l)
+		e.Logf("%s: opening the link again", why)
+		err := e.heal(l, stop)
 		if err == nil {
 			e.Logf("link healed")
 			fails = 0
@@ -618,21 +629,32 @@ func (e *Engine) watch(l *link, stop chan struct{}) {
 		return !l.session().IsClosed()
 	}
 	lost := func() {
+		if stopped() {
+			return // the user disconnected while we were healing
+		}
 		e.Logf("link lost (cable or phone)")
 		go func() {
-			e.Disconnect()
-			if e.OnLost != nil {
+			// Only this tunnel: the user may have opened a new one by now.
+			if e.disconnect(stop) && e.OnLost != nil {
 				e.OnLost()
 			}
 		}()
 	}
 
 	for {
+		// Checked first: after a disconnect the closed link would look like
+		// a drop, and this watcher would fight the next tunnel.
+		if stopped() {
+			return
+		}
 		select {
 		case <-stop:
 			return
 		case <-pt.C:
 			if err := l.probe(probeTimeout); err != nil {
+				if stopped() {
+					return
+				}
 				fails++
 				e.Logf("probe %d failed: %v", fails, err)
 				pt.Reset(probeRetry)
@@ -648,6 +670,9 @@ func (e *Engine) watch(l *link, stop chan struct{}) {
 			}
 		case now := <-t.C:
 			if l.session().IsClosed() {
+				if stopped() {
+					return
+				}
 				lastHeal = time.Time{} // a dead helper is always worth one restart
 				if !tryHeal("link closed") {
 					lost()
@@ -668,17 +693,23 @@ func (e *Engine) watch(l *link, stop chan struct{}) {
 }
 
 // Disconnect tears everything down and gives the PC its normal network back.
-func (e *Engine) Disconnect() {
+func (e *Engine) Disconnect() { e.disconnect(nil) }
+
+// disconnect ends the tunnel; with only set, just the tunnel whose stop
+// channel that is. It reports whether it ended one.
+func (e *Engine) disconnect(only chan struct{}) bool {
 	e.mu.Lock()
-	if e.status.State != Connected {
+	if e.status.State != Connected || (only != nil && e.stop != only) {
 		e.mu.Unlock()
-		return
+		return false
 	}
+	e.status.State = Disconnecting
 	e.mu.Unlock()
-	e.setStatus(func(s *Status) { s.State = Disconnecting })
+	e.setStatus(func(*Status) {})
 	e.teardown()
 	e.Logf("tunnel down")
 	e.setStatus(func(s *Status) { *s = Status{State: Idle} })
+	return true
 }
 
 func (e *Engine) teardown() {

@@ -74,13 +74,16 @@ func wlanSession() (h windows.Handle, ifs []windows.GUID, err error) {
 
 func r1(r uintptr, _ uintptr, _ error) uintptr { return r }
 
+// profileXML is "manual": only TelTun joins this Wi-Fi. With "auto" Windows
+// left the user's own Wi-Fi for the phone's whenever the phone was sharing,
+// and had no internet there until TelTun connected.
 func profileXML(ssid, pass string) string {
 	return `<?xml version="1.0"?>
 <WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1">
 <name>` + ssid + `</name>
 <SSIDConfig><SSID><name>` + ssid + `</name></SSID></SSIDConfig>
 <connectionType>ESS</connectionType>
-<connectionMode>auto</connectionMode>
+<connectionMode>manual</connectionMode>
 <MSM><security>
 <authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption>
 <sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>` + pass + `</keyMaterial></sharedKey>
@@ -96,15 +99,12 @@ func joinOS(ssid, pass string) error {
 		return err
 	}
 	defer procCloseHandle.Call(uintptr(h), 0)
-	xml, _ := windows.UTF16PtrFromString(profileXML(ssid, pass))
 	name, _ := windows.UTF16PtrFromString(ssid)
 	var lastErr error
 	for i := range ifs {
 		g := &ifs[i]
-		var reason uint32
-		if err := wlanErr("WlanSetProfile", r1(procSetProfile.Call(uintptr(h), uintptr(unsafe.Pointer(g)), 0,
-			uintptr(unsafe.Pointer(xml)), 0, 1, 0, uintptr(unsafe.Pointer(&reason))))); err != nil {
-			lastErr = fmt.Errorf("%v (reason %d)", err, reason)
+		if err := saveProfile(h, g, ssid, pass); err != nil {
+			lastErr = err
 			continue
 		}
 		procScan.Call(uintptr(h), uintptr(unsafe.Pointer(g)), 0, 0, 0)
@@ -116,6 +116,16 @@ func joinOS(ssid, pass string) error {
 		return nil
 	}
 	return lastErr
+}
+
+func saveProfile(h windows.Handle, g *windows.GUID, ssid, pass string) error {
+	xml, _ := windows.UTF16PtrFromString(profileXML(ssid, pass))
+	var reason uint32
+	if err := wlanErr("WlanSetProfile", r1(procSetProfile.Call(uintptr(h), uintptr(unsafe.Pointer(g)), 0,
+		uintptr(unsafe.Pointer(xml)), 0, 1, 0, uintptr(unsafe.Pointer(&reason))))); err != nil {
+		return fmt.Errorf("%v (reason %d)", err, reason)
+	}
+	return nil
 }
 
 // deleteProfile removes a saved Wi-Fi profile (tests).

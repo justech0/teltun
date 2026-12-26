@@ -17,8 +17,11 @@ func TestJoinProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("wifi cards: %d", len(ifs))
-	procCloseHandle.Call(uintptr(h), 0)
-	deleteProfile("DIRECT-TT-Test")
+	defer procCloseHandle.Call(uintptr(h), 0)
+	defer deleteProfile("DIRECT-TT-Test")
+	if err := saveProfile(h, &ifs[0], "DIRECT-TT-Test", "12345678"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestJoinPhone joins the real phone: CODE=12345678 go test -tags manual -run TestJoinPhone
